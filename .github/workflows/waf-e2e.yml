@@ -17,6 +17,17 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - name: Connect rootless Docker to the runner's systemd user bus
+        run: |
+          uid=$(id -u)
+          bus="/run/user/$uid/bus"
+          if [[ ! -S "$bus" ]]; then
+            sudo -n systemctl start "user@$uid.service"
+          fi
+          test -S "$bus"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+          systemctl --user show --property=ControlGroup --value
+          printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
       - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
         with:
           version: v29.10.2
