@@ -1,0 +1,95 @@
+# =============================================================================
+# openappsec-rootless-waf — rootless stack definition (sanitized).
+#
+# Runs under an unprivileged (rootless) container runtime. No process runs as
+# UID 0; no privileged ports; no --ipc=host. Configuration is mounted read-only.
+# Environment values come from .env (see .env.example).
+#
+# NOTE: this is the target stack definition. The waf and status-ui build
+# contexts, the crowdsec config, and the cert renew script are provided in the
+# repo alongside this file.
+# =============================================================================
+
+services:
+  # --- open-appsec unified WAF (NGINX + attachment + agent) -----------------
+  waf:
+    build:
+      context: ./docker/waf
+    image: openappsec-rootless-waf:local
+    container_name: waf
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+      - /dev/shm
+    ports:
+      # High port only. The external 443 is presented by the edge (tunnel /
+      # firewall / port map), never a privileged bind inside the container.
+      - "${WAF_INTERNAL_PORT:-8080}:8080"
+    volumes:
+      - ./config/appsec/local_policy.yaml:/etc/openappsec/local_policy.yaml:ro
+      - ./docker/waf/conf.d/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${CERT_DIR:-./certs}:/etc/letsencrypt:ro
+      - waf-logs:/var/log/openappsec
+    environment:
+      OPENAPPSEC_MODE: ${OPENAPPSEC_MODE:-standalone}
+      OPENAPPSEC_TOKEN: ${OPENAPPSEC_TOKEN:-}
+      APPSEC_POLICY_MODE: ${APPSEC_POLICY_MODE:-prevent-learn}
+      APPSEC_MIN_CONFIDENCE: ${APPSEC_MIN_CONFIDENCE:-medium}
+    networks: [waf-net]
+    depends_on: [crowdsec]
+
+  # --- CrowdSec (IP reputation + behavioral bans) ---------------------------
+  crowdsec:
+    image: crowdsecurity/crowdsec:latest
+    container_name: crowdsec
+    restart: unless-stopped
+    volumes:
+      - ./docker/crowdsec:/etc/crowdsec:ro
+      - crowdsec-data:/var/lib/crowdsec/data
+      - waf-logs:/var/log/openappsec:ro
+    environment:
+      COLLECTIONS: "crowdsecurity/linux"
+      BOUNCER_TYPE: "nginx"
+    networks: [waf-net]
+
+  # --- Certificate renewal (unprivileged user-service) ----------------------
+  cert-renewer:
+    image: neilpang/acme.sh:latest
+    container_name: cert-renewer
+    restart: unless-stopped
+    volumes:
+      - ${CERT_DIR:-./certs}:/acme.sh
+      - ./docker/certbot/renew.sh:/renew.sh:ro
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL}
+      ACME_CHALLENGE: ${ACME_CHALLENGE:-dns-01}
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME}
+      REAL_IP_TRUSTED_SOURCES: ${REAL_IP_TRUSTED_SOURCES}
+    networks: [waf-net]
+
+  # --- Read-only status UI (optional; enable with --profile ui) -------------
+  status-ui:
+    build:
+      context: ./docker/status-ui
+    image: openappsec-rootless-waf-status:local
+    container_name: status-ui
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "${STATUS_UI_PORT:-8081}:8081"
+    volumes:
+      - waf-logs:/var/log/openappsec:ro
+      - ${CERT_DIR:-./certs}:/certs:ro
+    networks: [waf-net]
+    profiles: [ui]
+
+networks:
+  waf-net:
+
+volumes:
+  waf-logs:
+  crowdsec-data:

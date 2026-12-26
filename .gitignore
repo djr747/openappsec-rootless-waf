@@ -1,0 +1,39 @@
+# --- Secrets & environment (never commit) ---
+.env
+*.env
+!/.env.example
+
+# --- TLS material: certs, keys, ACME account/challenge data ---
+certs/
+acme/
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+
+# --- Runtime state / logs ---
+*.log
+logs/
+data/
+state/
+*.sqlite
+*.db
+
+# --- Python (status UI / helper scripts) ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# --- Editor / OS ---
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# --- Local scratch ---
+scratch/
+tmp/
