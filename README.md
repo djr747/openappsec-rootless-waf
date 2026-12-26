@@ -5,10 +5,6 @@ A rootless, containerized web-application-firewall (WAF) reverse-proxy stack bui
 automated certificate management. It protects a self-hosted web service exposed through a
 reverse proxy with **no root processes at runtime**.
 
-> This repository is a generic, self-contained kit. It contains no details of any specific
-> network, domain, or backend service — everything environment-specific is a placeholder
-> you fill in via `.env` and the declarative config (see [Configuration](#configuration)).
-
 ## What's inside
 
 | Component | Role |
@@ -26,9 +22,6 @@ The container image is **built and maintained in this repo** and rebuilt on a sc
 never carries stale base-OS or NGINX CVEs between upstream releases. Every image is scanned
 with **Snyk Container** and an SBOM is generated with Syft; a *fixable high/critical* gate
 blocks promotion of an image that still has a patched-available vulnerability.
-
-> We do **not** use Trivy. Scanning follows the same Snyk Container + Syft SBOM + CodeQL
-> pattern used across this account's other repositories.
 
 Because the WAF image is Alpine-based, the scheduled rebuild refreshes the image by rebuilding
 on a current Alpine base with the current NGINX and a matching rebuilt attachment (the
