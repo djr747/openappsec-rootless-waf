@@ -71,6 +71,27 @@ The open-appsec attachment inspects **proxied** traffic only. A backend must be 
 4. Confirm the WAF is enforcing (benign request passes, an attack pattern is blocked with 403)
    and that the status UI is reachable.
 
+## Credential-free WAF integration test
+
+On an amd64 Linux host with rootless Docker, Bash, OpenSSL, and `jq`, run:
+
+```bash
+bash tests/e2e/run.sh
+```
+
+The [GitHub Actions workflow](.github/workflows/waf-e2e.yml) runs the same test.
+It starts the pinned vendor unified image twice on an internal Docker network,
+without host IPC, published ports, or existing agent state. Only the external Fog
+API is mocked. The agent verifies TLS using a CA created for that run; the real
+orchestrator compiles and distributes the policy to the real transaction handler.
+
+A benign test path must return 200 at the origin and through the proxy under the
+control policy. With the deny exception enabled, the same proxied request must
+return 403, produce a `Prevent` event from the transaction handler, and never reach
+the origin. A separate allowed request must still reach the origin. This verifies
+policy enforcement through the real NGINX attachment and IPC; it does not benchmark
+ML classification or test the cloud-managed model.
+
 ## Configuration
 
 All configuration is **declarative and git-managed**. There is no write UI for the WAF or
