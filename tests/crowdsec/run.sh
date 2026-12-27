@@ -69,7 +69,7 @@ origin=$(docker run -d --name "$network-origin" --network "$network" --network-a
 waf=$(docker run -d --name "$network-waf" --network "$network" --ip 172.30.55.3 \
   --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges=true \
   --tmpfs /tmp:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec \
-  --mount "type=bind,src=$work/conf,dst=/etc/nginx/conf.d,readonly" \
+  --mount "type=bind,src=$work/conf/00-crowdsec-test.conf,dst=/etc/nginx/conf.d/00-crowdsec-test.conf,readonly" \
   --mount "type=bind,src=$work/bouncer,dst=/etc/crowdsec/bouncers,readonly" \
   --entrypoint /usr/sbin/nginx "$image" -g 'daemon off;')
 for attempt in $(seq 1 30); do
