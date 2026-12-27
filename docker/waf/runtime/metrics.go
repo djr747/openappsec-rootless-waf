@@ -16,8 +16,8 @@ import (
 const exportLimit = 1 << 20
 
 var permittedMetrics = map[string]string{
-	"dropVerdictSum":                         "traffic_inspection_verdict_drop_counter",
-	"drop_verdict_counter":                   "traffic_inspection_verdict_drop_counter",
+	"dropVerdictSum":                          "traffic_inspection_verdict_drop_counter",
+	"drop_verdict_counter":                    "traffic_inspection_verdict_drop_counter",
 	"traffic_inspection_verdict_drop_counter": "traffic_inspection_verdict_drop_counter",
 }
 

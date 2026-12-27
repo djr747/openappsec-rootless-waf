@@ -50,7 +50,7 @@ func diagnostics(action string) error {
 		if strings.TrimSpace(v.Registration) != "Succeeded" {
 			return fmt.Errorf("Fog registration has not succeeded")
 		}
-		case "policy-loaded":
+	case "policy-loaded":
 		status, err := os.Open(confDir + "/orchestration_status.json")
 		if err != nil {
 			return err

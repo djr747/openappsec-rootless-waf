@@ -29,10 +29,10 @@ jobs:
         run: test -z "$(gofmt -l docker/waf/runtime/*.go)"
       - name: Run runtime unit tests
         working-directory: docker/waf/runtime
-        run: GO111MODULE=off go test -v ./...
+        run: GO111MODULE=off go test -v main.go metrics.go status.go nginx.go drop_bridge.go main_test.go
       - name: Run go vet
         working-directory: docker/waf/runtime
-        run: GO111MODULE=off go vet ./...
+        run: GO111MODULE=off go vet main.go metrics.go status.go nginx.go drop_bridge.go
 
   runtime-binary:
     name: Build WAF runtime binary
