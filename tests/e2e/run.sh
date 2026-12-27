@@ -27,6 +27,7 @@ work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/openappsec-e2e.XXXXXXXX")
 network=${work##*/}
 fog_name="$network-fog"
 fog=''
+lapi=''
 waf=''
 created_network=false
 
@@ -47,8 +48,10 @@ cleanup() {
             fi
         fi
         if [[ -n $fog ]]; then docker logs --tail 25 "$fog" >&2 || true; fi
+        if [[ -n $lapi ]]; then docker logs --tail 25 "$lapi" >&2 || true; fi
     fi
     if [[ -n $waf ]]; then docker rm -f "$waf" >/dev/null || status=1; fi
+    if [[ -n $lapi ]]; then docker rm -f "$lapi" >/dev/null || status=1; fi
     if [[ -n $fog ]]; then docker rm -f "$fog" >/dev/null || status=1; fi
     if $created_network; then docker network rm "$network" >/dev/null || status=1; fi
     rm -rf -- "$work" || status=1
@@ -92,6 +95,26 @@ fog=$(docker run --detach --init --name "$fog_name" --network "$network" --netwo
     --mount "type=bind,src=$work/waap.policy,dst=/fixture/waap.policy,readonly" \
     --entrypoint /usr/bin/python3 "$reference" -u /fixture/fog.py)
 
+if [[ $WAF_TEST_KIND == custom ]]; then
+    cat >"$work/crowdsec-nginx-bouncer.conf" <<'EOF'
+ENABLED=true
+API_URL=http://crowdsec:8080
+API_KEY=ci-crowdsec-key
+USE_TLS_AUTH=false
+CACHE_EXPIRATION=1
+BOUNCING_ON_TYPE=all
+FALLBACK_REMEDIATION=ban
+REQUEST_TIMEOUT=3000
+UPDATE_FREQUENCY=10
+ENABLE_INTERNAL=false
+MODE=live
+RET_CODE=403
+SSL_VERIFY=true
+EOF
+    chmod 0644 "$work/crowdsec-nginx-bouncer.conf"
+    lapi=$(docker run --detach --init --name "$network-lapi" --network "$network" --network-alias crowdsec --read-only --cap-drop ALL --security-opt no-new-privileges=true --mount "type=bind,src=$fixture/../crowdsec/http_fixture.py,dst=/fixture.py,readonly" --entrypoint /usr/bin/python3 "$WAF_PROBE_IMAGE" -u /fixture.py lapi)
+fi
+
 inspection_ready() {
     if [[ $WAF_TEST_KIND == custom ]]; then
         waf_status "$waf" registration 2>/dev/null
@@ -129,6 +152,7 @@ wait_for_policy() {
 run_case() {
     local variant=$1 policy=$2
     local -a runtime=(--init --env autoPolicyLoad=true)
+    local -a extra_mounts=()
     local -a args=(/cp-nano-agent --standalone --fog https://fog:18082 --no-upgrade)
     if [[ $WAF_TEST_KIND == custom ]]; then
         runtime=(--read-only --cap-drop ALL --env autoPolicyLoad=true --env FOG_ADDRESS=https://127.0.0.1:18082
@@ -138,6 +162,7 @@ run_case() {
             --tmpfs /etc/cp/data:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
             --tmpfs /var/log/nano_agent:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec)
         args=()
+        extra_mounts=(--mount "type=bind,src=$work/crowdsec-nginx-bouncer.conf,dst=/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf,readonly")
     fi
     printf '\nRunning %s policy against the %s image\n' "$variant" "$WAF_TEST_KIND"
     if [[ $WAF_TEST_KIND == custom ]]; then
@@ -150,6 +175,7 @@ run_case() {
         --mount "type=bind,src=$fixture/proxy.conf,dst=/etc/nginx/conf.d/ci.conf,readonly" \
         --mount "type=bind,src=$policy,dst=/ext/appsec/local_policy.yaml,readonly" \
         --mount "type=bind,src=$work/ca.pem,dst=/etc/ssl/certs/$ca_hash.0,readonly" \
+        "${extra_mounts[@]}" \
         "$image" "${args[@]}")
     [[ $(docker inspect --format '{{.HostConfig.Privileged}} {{.HostConfig.IpcMode}}' "$waf") == 'false private' ]]
     [[ -z $(docker port "$waf") ]]
