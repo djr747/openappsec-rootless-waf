@@ -26,6 +26,8 @@ def load_findings(report: Any) -> list[dict[str, Any]]:
         if isinstance(value, dict):
             if value.get("error"):
                 raise ValueError("Snyk report contains a scan error")
+            if value.get("ok") is False:
+                raise ValueError("Snyk report scan was not successful")
             for key, child in value.items():
                 if key == "vulnerabilities":
                     if not isinstance(child, list):

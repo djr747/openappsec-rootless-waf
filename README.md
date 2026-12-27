@@ -21,9 +21,11 @@ builder, a pinned open-appsec source image, and an NGINX build with the matching
 The runtime image is shell-free and starts as UID/GID 65532. The status dashboard is a separate
 read-only image and is not part of the WAF runtime.
 
-Scheduled rebuilds, source/image vulnerability gates, and SBOM publication are not yet wired
-into GitHub Actions; the current workflow covers custom-image build, rootless UI checks, and
-real WAF enforcement only.
+CI and security scanning are configured as separate workflows; see
+[CI and security scanning](docs/ci-security.md). The workflows build, test, and scan the image,
+but do not publish a production image or provision a VM. The repository does not yet contain a
+validated VM build or production deployment example. See
+[Virtual machine and image deployment status](docs/virtual-machine.md).
 
 ## Architecture
 
@@ -84,7 +86,7 @@ source range.
   capabilities, and mounts policy and NGINX test configuration read-only.
 - **Read-only UI.** The dashboard only reads allowlisted health/metrics signals. Policy and
   proxy configuration remain outside the UI.
-- **Image scanning and scheduled rebuilds are not yet configured.**
+- **Image scanning.** Snyk Container and source-security workflows are configured. Scheduled image rebuild and promotion are not yet configured.
 
 ## License
 

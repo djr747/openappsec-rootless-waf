@@ -64,6 +64,10 @@ class SnykContainerGateTests(unittest.TestCase):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 GATE.evaluate(report)
 
+    def test_unsuccessful_scan_status_is_rejected_even_with_empty_findings(self) -> None:
+        with self.assertRaisesRegex(ValueError, "scan was not successful"):
+            GATE.evaluate({"ok": False, "vulnerabilities": []})
+
     def test_cli_blocks_fixable_high_and_writes_summary(self) -> None:
         report = {
             "vulnerabilities": [
