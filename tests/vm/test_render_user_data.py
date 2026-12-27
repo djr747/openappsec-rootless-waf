@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.render_vm_user_data import render_user_data
+from scripts.vm.render_vm_user_data import render_user_data
 
 
 class RenderUserDataTests(unittest.TestCase):
@@ -68,7 +68,7 @@ class RenderUserDataTests(unittest.TestCase):
             result = subprocess.run(
                 [
                     sys.executable,
-                    str(repo / "scripts/render_vm_user_data.py"),
+                    str(repo / "scripts/vm/render_vm_user_data.py"),
                     "--ssh-public-key-file",
                     str(key_file),
                     "--admin-password-hash-file",
@@ -101,7 +101,7 @@ class RenderUserDataTests(unittest.TestCase):
             result = subprocess.run(
                 [
                     sys.executable,
-                    str(repo / "scripts/render_vm_user_data.py"),
+                    str(repo / "scripts/vm/render_vm_user_data.py"),
                     "--ssh-public-key-file",
                     str(key_file),
                     "--admin-password-hash-file",

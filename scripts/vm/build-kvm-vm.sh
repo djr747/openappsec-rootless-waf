@@ -23,7 +23,7 @@ require() { command -v "$1" >/dev/null 2>&1 || fail "required command not found:
 
 for binary in curl sha512sum qemu-img virt-install virsh cloud-localds python3; do require "$binary"; done
 
-repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 disk="$WAF_VM_STORAGE_DIR/$WAF_VM_NAME.qcow2"
 seed="$WAF_VM_STORAGE_DIR/$WAF_VM_NAME-cloud-init.iso"
 [[ ! -e $disk && ! -e $seed ]] || fail 'VM disk or cloud-init seed already exists; refusing to overwrite'
@@ -41,7 +41,7 @@ expected_sha512='95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8c
 curl --fail --silent --show-error --location "$image_url" --output "$image"
 printf '%s  %s\n' "$expected_sha512" "$image" | sha512sum --check --status || fail 'Debian cloud image checksum mismatch; do not boot it'
 
-python3 "$repo_root/scripts/render_vm_user_data.py" \
+python3 "$repo_root/scripts/vm/render_vm_user_data.py" \
     --ssh-public-key-file "$WAF_SSH_PUBLIC_KEY_FILE" \
     --admin-password-hash-file "$WAF_ADMIN_PASSWORD_HASH_FILE" \
     --admin-cidrs "$WAF_ADMIN_CIDRS" \

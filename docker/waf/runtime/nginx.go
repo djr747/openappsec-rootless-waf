@@ -19,7 +19,7 @@ func runNginx(args ...string) error {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
-	cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/vendor-lib:/opt/waf/nginx-lib")
+	cmd.Env = append(cmd.Env, "LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/openappsec-lib:/opt/waf/nginx-lib")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stdout
 	return cmd.Run()
 }

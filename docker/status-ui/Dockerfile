@@ -3,7 +3,7 @@ ARG GO_BUILD
 
 FROM ${GO_BUILD} AS build
 WORKDIR /src
-COPY main.go main_test.go ./
+COPY docker/status-ui/main.go docker/status-ui/main_test.go ./
 RUN --network=none GO111MODULE=off go test -v && \
     CGO_ENABLED=0 GO111MODULE=off go build -trimpath -ldflags='-s -w' -o /status-ui main.go
 

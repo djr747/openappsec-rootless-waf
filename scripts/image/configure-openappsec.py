@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure the real vendor exporter and local agent settings in the image seed."""
+"""Configure the real open-appsec exporter and local agent settings in the image seed."""
 import json
 import sys
 from pathlib import Path

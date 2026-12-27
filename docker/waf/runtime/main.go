@@ -1,7 +1,7 @@
-// waf-runtime is a small PID 1 for the real vendor processes. It is not a shell.
-// It runs as a non-privileged user (UID 65532) and starts the real vendor
-// binaries. All vendor binaries and shared libraries are pre-installed during
-// Docker build.
+// waf-runtime is a small PID 1 for the real open-appsec processes. It is not a shell.
+// It runs as a non-privileged user (UID 65532) and starts the real open-appsec
+// binaries. Their executables and shared libraries are installed during the
+// image build.
 package main
 
 import (
@@ -237,12 +237,12 @@ func command(svc service) *exec.Cmd {
 	args := append([]string(nil), svc.args...)
 	var env []string
 	if svc.vendor {
-		env = []string{"LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/vendor-lib:/opt/waf/nginx-lib", "LD_PRELOAD=/opt/waf/libwafexec.so"}
+		env = []string{"LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/openappsec-lib:/opt/waf/nginx-lib", "LD_PRELOAD=/opt/waf/libwafexec.so"}
 		if svc.name != "cache" {
 			args = append(args, "--filesystem_path=/etc/cp", "--log_files_path=/var/log", startup)
 		}
 	} else {
-		env = []string{"LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/vendor-lib:/opt/waf/nginx-lib"}
+		env = []string{"LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/openappsec-lib:/opt/waf/nginx-lib"}
 	}
 	cmd := exec.Command(svc.path, args...)
 	cmd.Env = append(os.Environ(), env...)

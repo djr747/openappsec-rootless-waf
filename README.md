@@ -20,16 +20,16 @@ The complete requirements and current acceptance evidence are in [docs/requireme
 On a Linux host with a rootless Docker daemon, Bash, OpenSSL, `jq`, Python 3, and the project's Docker Hardened Images registry access:
 
 ```bash
-docker buildx bake --file docker-bake.hcl waf --set waf.tags=openappsec-rootless-waf:dev
+bash scripts/image/build.sh waf openappsec-rootless-waf:dev
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/e2e/run.sh
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/config/validate-nginx-examples.sh
 python3 -m unittest discover -s tests/vm -v
 python3 -m unittest discover -s tests/certificates -v
 bash tests/config/validate-compose.sh
-for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh; do
+for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh; do
   bash -n "$script"
 done
-docker buildx bake --file docker-bake.hcl status-ui --set status-ui.tags=openappsec-rootless-waf-status:dev
+bash scripts/image/build.sh status-ui openappsec-rootless-waf-status:dev
 STATUS_UI_TEST_IMAGE=openappsec-rootless-waf-status:dev bash tests/ui/run.sh
 ```
 
@@ -37,7 +37,7 @@ The VM creation step requires an actual KVM/libvirt host and is not run by the g
 
 ## Image and deployment flow
 
-The image build produces the WAF container artifact, not a VM. `scripts/build-kvm-vm.sh` separately creates a Debian 13 KVM guest on an operator-created libvirt network. From that guest, an operator builds the image with the guest's rootless Docker daemon and deploys it with the root-level `compose.yaml` template. The VM script does not modify hypervisor networking or firewall state.
+The image build produces the WAF container artifact, not a VM. `scripts/vm/build-kvm-vm.sh` separately creates a Debian 13 KVM guest on an operator-created libvirt network. Image inputs are kept in `config/image-build.env`; one build entry point, `scripts/image/build.sh`, handles both image targets and always pulls current base tags. The rootless deployment template is `examples/deployment/compose.yaml`. The VM script does not modify hypervisor networking or firewall state.
 
 Before deployment, copy the generic NGINX route examples into a private configuration directory, replace the documentation-only hosts, backend aliases, and connector source with operator-approved values, prepare the private `.env` and enrollment-token files, and create the external application and management networks. Never commit private routes, credentials, agent state, DNS credentials, or certificate keys. The private management network is separate from application ingress and carries the metrics endpoint.
 

@@ -178,7 +178,7 @@ jobs:
         env:
           IMAGE: openappsec-rootless-waf:${{ github.sha }}
         run: |
-          docker buildx bake --file docker-bake.hcl waf --set waf.tags="$IMAGE"
+          bash scripts/image/build.sh waf "$IMAGE"
           docker save --output "$RUNNER_TEMP/waf-image.tar" "$IMAGE"
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

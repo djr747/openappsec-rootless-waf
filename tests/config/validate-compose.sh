@@ -20,7 +20,8 @@ config=$(WAF_IMAGE=openappsec-rootless-waf:test \
   WAF_ACME_WEBROOT="$test_dir/webroot" \
   WAF_STATE_ROOT="$test_dir/state" \
   WAF_AGENT_ENV_FILE="$test_dir/agent.env" \
-  docker compose -f compose.yaml config --format json)
+  docker compose --project-directory "$repo_root" \
+    -f "$repo_root/examples/deployment/compose.yaml" config --format json)
 
 python3 -c '
 import json, sys

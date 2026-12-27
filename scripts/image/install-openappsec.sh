@@ -7,7 +7,7 @@ cd /nano-service-installers
 ./install-cp-nano-agent-cache.sh --install
 ./install-cp-nano-service-http-transaction-handler.sh --install
 PROMETHEUS=true ./install-cp-nano-service-prometheus.sh --install
-mkdir -p /output/etc/cp /output/usr/lib /output/opt/waf/seed /output/opt/waf/vendor-lib
+mkdir -p /output/etc/cp /output/usr/lib /output/opt/waf/seed /output/opt/waf/openappsec-lib
 for file in \
     orchestration/cp-nano-orchestration \
     attachmentRegistrator/cp-nano-attachment-registrator \
@@ -17,7 +17,7 @@ for file in \
     install -D -m 0755 "/etc/cp/$file" "/output/etc/cp/$file"
     LD_LIBRARY_PATH=/usr/lib/cpnano /lib/ld-musl-*.so.1 --list "/etc/cp/$file" 2>/dev/null |
         awk '$2 == "=>" && $3 ~ /^\/usr\/lib\// && $3 !~ /^\/usr\/lib\/cpnano\// { print $3 }' |
-        while IFS= read -r dep; do cp -L "$dep" /output/opt/waf/vendor-lib/; done
+        while IFS= read -r dep; do cp -L "$dep" /output/opt/waf/openappsec-lib/; done
  done
 cp -a /usr/lib/cpnano /output/usr/lib/
 cp -a /etc/cp/certs /output/etc/cp/

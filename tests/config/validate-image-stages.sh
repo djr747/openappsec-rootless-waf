@@ -4,18 +4,18 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 dockerfile="$repo/docker/waf/Dockerfile"
 
 runtime='dhi.io/alpine-base:3.24'
-bake="$repo/docker-bake.hcl"
+inputs="$repo/config/image-build.env"
 grep -Fqx 'ARG DHI_RUNTIME' "$dockerfile"
 grep -Fqx 'FROM ${DHI_RUNTIME} AS runtime' "$dockerfile"
 grep -Fqx 'RUN rm -f /bin/busybox /bin/sh /bin/ash /usr/bin/sh /usr/bin/ash' "$dockerfile"
-grep -Fq "default = \"$runtime\"" "$bake"
-if grep -Eq 'default = "(dhi\.io/alpine-base|docker\.io/library/golang):[^"@]+@sha256:' "$bake"; then
+grep -Fxq "DHI_RUNTIME=$runtime" "$inputs"
+if grep -Eq '^(DHI_BUILD|DHI_RUNTIME|GO_BUILD)=.*@sha256:' "$inputs"; then
     printf 'DHI and Go references must remain mutable so routine builds receive base fixes\n' >&2
     exit 1
 fi
-grep -Fq 'pull       = true' "$bake"
+grep -Fq 'docker build --pull' "$repo/scripts/image/build.sh"
 if grep -Eq '^ARG (GO_BUILD|OPENAPPSEC_SOURCE|DHI_BUILD|DHI_RUNTIME)=' "$dockerfile"; then
-    printf 'image references must be supplied by docker-bake.hcl, not Dockerfile defaults\n' >&2
+    printf 'image references must be supplied by config/image-build.env, not Dockerfile defaults\n' >&2
     exit 1
 fi
 if grep -Fqx 'FROM scratch AS runtime' "$dockerfile"; then
