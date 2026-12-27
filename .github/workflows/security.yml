@@ -195,6 +195,12 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: test -n "$SNYK_TOKEN" || { echo 'SNYK_TOKEN repository secret is required for container CVE scanning.' >&2; exit 1; }
+      - name: Export rootless Docker socket for Snyk CLI
+        run: |
+          docker_host=$(docker context inspect setup-docker-action --format '{{.Endpoints.docker.Host}}')
+          test -n "$docker_host"
+          printf 'DOCKER_HOST=%s\n' "$docker_host" >> "$GITHUB_ENV"
+          DOCKER_HOST="$docker_host" docker image inspect "openappsec-rootless-waf:${GITHUB_SHA}" >/dev/null
       - name: Set up Snyk CLI
         uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master as of 2026-12-27
         with:
