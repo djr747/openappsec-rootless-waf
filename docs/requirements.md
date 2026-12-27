@@ -9,7 +9,8 @@
 
 ## Verification and maintenance
 
-- CI tests the exact project image it builds. Check the image for shells, check actual process UIDs and isolation, and exercise a fresh WAF from configuration load through an enforced verdict. A successful test with the stock vendor image is a reference result only.
+- CI tests the exact project image it builds. Check the image for shells, check actual process UIDs and isolation, and exercise a fresh WAF from configuration load through an enforced verdict. A successful test with the stock vendor image is a reference result only. CI separately builds and tests the Go runtime binary, read-only status UI, and custom image; see [CI and security scanning](ci-security.md).
+- Security automation analyzes Go and C/C++ source with CodeQL, runs Snyk Code SAST on repository code and the pinned patched attachment source, and scans the exact custom image with Snyk Container. CI publishes SPDX and CycloneDX SBOMs before enforcing the fixable high/critical CVE gate. Snyk scans require the repository `SNYK_TOKEN` Actions secret; missing credentials must fail visibly, not skip scans.
 - In the isolated test, mock only the external Fog endpoint, using test-only trust and no real credentials or saved enrollment. The same request must reach the origin without the deny rule; with it active, the real handler must report prevention, return HTTP 403 through NGINX, and stop the request before the origin. An allowed request must still reach the origin. Test behavioral classification and streaming separately from the explicit deny control.
 - Schedule rebuilds to pick up patched base packages and current supported versions. Publish an SBOM, scan source and the exact image, and block image promotion on fixable high/critical findings.
 

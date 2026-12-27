@@ -4,7 +4,7 @@
 +#include <sys/socket.h>
 +#include <sys/un.h>
 +#include <unistd.h>
-@@ -731,0 +735,12 @@
+@@ -732,0 +735,11 @@
 +                // Forward the real attachment verdict to the local metrics bridge.
 +                int metrics_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 +                if (metrics_fd >= 0) {
@@ -16,4 +16,3 @@
 +                                 (struct sockaddr *)&metrics_address, sizeof(metrics_address));
 +                    close(metrics_fd);
 +                }
-+
