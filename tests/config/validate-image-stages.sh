@@ -40,4 +40,5 @@ for path in /etc/cp /etc/nginx /etc/crowdsec /usr/local/lua /usr/sbin/nginx /usr
     }
 done
 grep -Fqx 'USER 65532:65532' "$dockerfile"
-printf 'DHI runtime stage, external base-image inputs, and required artifact copies verified\n'
+grep -Fqx '    resolver 127.0.0.11 valid=30s ipv6=off;' "$repo/docker/waf/nginx.conf"
+printf 'DHI runtime stage, Docker DNS resolver, external base-image inputs, and required artifact copies verified\n'
