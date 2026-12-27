@@ -8,9 +8,13 @@ case "$variant" in
     *) printf 'Unknown policy variant: %s\n' "$variant" >&2; exit 2 ;;
 esac
 
+fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=lib.sh
+source "$fixture/lib.sh"
+
 probe() {
-    docker exec "$container" curl --silent --show-error --max-time 5 \
-        --noproxy '*' --header 'Host: ci.openappsec.test' \
+    waf_http "$container" --silent --show-error --max-time 5 \
+        --header 'Host: ci.openappsec.test' \
         --header "X-CI-Probe: $3" --write-out $'\nHTTP:%{http_code}\n' \
         "http://127.0.0.1:$1$2"
 }
@@ -28,8 +32,7 @@ backend=$'origin-canary\nHTTP:200'
 expect 'Direct origin serves the denied canary' "$backend" "$(probe 18081 /ci-denied-path direct-origin)"
 expect 'Proxied allowed canary reaches the origin' "$backend" "$(probe 18080 /ci-allowed-path through-allowed)"
 target=$(probe 18080 /ci-denied-path through-target)
-origin_log=$(docker exec "$container" awk '$1 ~ /^(direct-origin|through-allowed|through-target)$/ {print}' \
-    /var/log/nginx/ci-origin.log)
+origin_log=$(waf_origin_log "$container")
 grep -Fxq 'direct-origin /ci-denied-path 200' <<<"$origin_log"
 grep -Fxq 'through-allowed /ci-allowed-path 200' <<<"$origin_log"
 
@@ -47,9 +50,7 @@ fi
 
 # Read the handler's own log, not the asynchronously forwarded container stdout.
 for ((attempt = 1; attempt <= 15; attempt++)); do
-    if docker exec "$container" sh -c '
-        awk "/ci-denied-path/" /var/log/nano_agent/cp-nano-http-transaction-handler.log*
-    ' | jq -R -e '
+    if waf_handler_logs "$container" | jq -R -e '
         fromjson? | select(
             .eventName == "Web Request" and
             .eventSource.serviceName == "HTTP Transaction Handler" and

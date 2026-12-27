@@ -1,9 +1,21 @@
-"""External-only Fog fixture; never publishes a port or participates in WAF IPC."""
+"""External-only Fog fixture; never publishes a port or participates in WAF IPC.
+
+Optionally serves a compiled local policy (from /fixture/waap.policy) so the
+real orchestrator receives a prevention policy instead of an empty response.
+"""
 
 import json
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+
+
+POLICY = {}
+try:
+    with open("/fixture/waap.policy", "r") as f:
+        POLICY = json.load(f)
+except Exception:
+    POLICY = {}
 
 
 class FogHandler(BaseHTTPRequestHandler):
@@ -51,9 +63,14 @@ class FogHandler(BaseHTTPRequestHandler):
                 },
             )
         elif route == ("POST", "/api/v2/agents/resources"):
-            # The agent requires all three fields even when Fog has no updates.
-            # The real orchestrator compiles and distributes the local policy.
-            self.respond(200, {"manifest": "", "policy": "", "settings": ""})
+            self.respond(
+                200,
+                {
+                    "manifest": "",
+                    "policy": json.dumps(POLICY, separators=(",", ":")) if POLICY else "",
+                    "settings": "",
+                },
+            )
         elif route in {
             ("PATCH", "/agents"),
             ("POST", "/api/v1/agents/events"),

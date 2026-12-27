@@ -3,7 +3,17 @@ set -Eeuo pipefail
 umask 077
 
 fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-image='ghcr.io/openappsec/agent-unified@sha256:94d669cad15b40b4bef568abb0b00b09823b98276fa9c7154ae60961184a096e'
+source "$fixture/lib.sh"
+reference='ghcr.io/openappsec/agent-unified@sha256:94d669cad15b40b4bef568abb0b00b09823b98276fa9c7154ae60961184a096e'
+if [[ -n ${WAF_TEST_IMAGE:-} ]]; then
+    export WAF_TEST_KIND=custom
+    image=$(docker image inspect --format '{{.Id}}' "$WAF_TEST_IMAGE")
+    printf 'Testing custom image ID %s\n' "$image"
+else
+    export WAF_TEST_KIND=reference
+    image=$reference
+    printf 'Testing the stock vendor reference image (not the custom image)\n'
+fi
 
 if [[ $(docker info --format '{{json .SecurityOptions}}') != *'"name=rootless"'* ]]; then
     printf 'This test requires a rootless Docker daemon\n' >&2
@@ -24,7 +34,18 @@ cleanup() {
     local status=$?
     trap - EXIT
     if ((status != 0)); then
-        if [[ -n $waf ]]; then docker logs --tail 45 "$waf" >&2 || true; fi
+        if [[ -n $waf ]]; then
+            docker logs --tail 45 "$waf" >&2 || true
+            if [[ -d $work ]] && docker cp "$waf:/var/log/nano_agent/." "$work/nano_logs" >/dev/null 2>&1; then
+                find "$work/nano_logs" -maxdepth 1 -type f -name 'cp-nano-prometheus.dbg*' -print -exec tail -n 100 {} \; >&2
+            fi
+            if [[ ${WAF_TEST_KIND:-} == custom ]]; then
+                for diagnostic in orchestration-status policy handler-log attachment-config handler-debug orchestration-debug; do
+                    printf '\n--- WAF diagnostic: %s ---\n' "$diagnostic" >&2
+                    docker exec "$waf" /usr/local/bin/waf-runtime status "$diagnostic" >&2 || true
+                done
+            fi
+        fi
         if [[ -n $fog ]]; then docker logs --tail 25 "$fog" >&2 || true; fi
     fi
     if [[ -n $waf ]]; then docker rm -f "$waf" >/dev/null || status=1; fi
@@ -43,17 +64,22 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
     -addext 'keyUsage=critical,keyCertSign' \
     -keyout "$work/ca.key" -out "$work/ca.pem" >/dev/null 2>&1
 openssl req -new -newkey rsa:2048 -nodes -subj '/CN=fog' \
-    -addext 'subjectAltName=DNS:fog' -addext 'extendedKeyUsage=serverAuth' \
+    -addext 'subjectAltName=DNS:fog,IP:127.0.0.1' -addext 'extendedKeyUsage=serverAuth' \
     -keyout "$work/fog.key" -out "$work/fog.csr" >/dev/null 2>&1
 openssl x509 -req -in "$work/fog.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" \
     -CAcreateserial -days 1 -copy_extensions copy -out "$work/fog.pem" >/dev/null 2>&1
 openssl verify -CAfile "$work/ca.pem" -verify_hostname fog -purpose sslserver "$work/fog.pem"
 ca_hash=$(openssl x509 -in "$work/ca.pem" -noout -hash)
 
-# Keep the control and enforcement policies identical apart from the rule reference.
+python3 -c 'import json, yaml, sys; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$fixture/local_policy.yaml" >"$work/waap.policy"
+chmod 0644 "$work/waap.policy"
+
 awk '$0 != "    exceptions: [ci-deny]" { print; next } { removed++ } END { exit (removed != 1) }' \
     "$fixture/local_policy.yaml" >"$work/control.yaml"
-docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+chmod 0644 "$work/ca.pem" "$work/control.yaml"
+
+docker image inspect "$reference" >/dev/null 2>&1 || docker pull "$reference"
+docker image inspect "$WAF_PROBE_IMAGE" >/dev/null 2>&1 || docker pull "$WAF_PROBE_IMAGE"
 docker network create --internal "$network" >/dev/null
 created_network=true
 [[ $(docker network inspect --format '{{.Internal}}' "$network") == true ]]
@@ -63,7 +89,20 @@ fog=$(docker run --detach --init --name "$fog_name" --network "$network" --netwo
     --mount "type=bind,src=$fixture/fog.py,dst=/fixture/fog.py,readonly" \
     --mount "type=bind,src=$work/fog.pem,dst=/fixture/fog.pem,readonly" \
     --mount "type=bind,src=$work/fog.key,dst=/fixture/fog.key,readonly" \
-    --entrypoint /usr/bin/python3 "$image" -u /fixture/fog.py)
+    --mount "type=bind,src=$work/waap.policy,dst=/fixture/waap.policy,readonly" \
+    --entrypoint /usr/bin/python3 "$reference" -u /fixture/fog.py)
+
+inspection_ready() {
+    if [[ $WAF_TEST_KIND == custom ]]; then
+        waf_status "$waf" registration 2>/dev/null
+    else
+        docker exec "$waf" sh -ec '
+            test -s /etc/cp/conf/waap/waap.policy
+            test -S /dev/shm/check-point/cp-nano-attachment-registration
+            test -S /dev/shm/check-point/cp-nano-http-transaction-handler-1
+        '
+    fi
+}
 
 wait_for_policy() {
     local attempt
@@ -72,13 +111,14 @@ wait_for_policy() {
             printf 'Unified WAF exited before its policy was ready\n' >&2
             return 1
         fi
-        if docker exec "$waf" sh -ec '
-            test -s /etc/cp/conf/waap/waap.policy
-            test -S /dev/shm/check-point/cp-nano-attachment-registration
-            test -S /dev/shm/check-point/cp-nano-http-transaction-handler-1
-        ' && docker exec "$waf" curl --silent --fail --noproxy '*' --max-time 3 \
+        if inspection_ready && waf_http "$waf" --silent --fail --max-time 3 \
                 http://127.0.0.1:18080/ci-ready >/dev/null; then
-            return 0
+            if [[ $WAF_TEST_KIND != custom ]]; then
+                return 0
+            fi
+            if waf_status "$waf" policy-loaded; then
+                return 0
+            fi
         fi
         sleep 2
     done
@@ -88,27 +128,56 @@ wait_for_policy() {
 
 run_case() {
     local variant=$1 policy=$2
-    printf '\nRunning %s policy in a fresh unified container\n' "$variant"
-    waf=$(docker run --detach --init --name "$network-$variant" --network "$network" \
-        --ipc private --security-opt no-new-privileges=true --env autoPolicyLoad=true \
+    local -a runtime=(--init --env autoPolicyLoad=true)
+    local -a args=(/cp-nano-agent --standalone --fog https://fog:18082 --no-upgrade)
+    if [[ $WAF_TEST_KIND == custom ]]; then
+        runtime=(--read-only --cap-drop ALL --env autoPolicyLoad=true --env FOG_ADDRESS=https://127.0.0.1:18082
+            --tmpfs /tmp:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+            --tmpfs /etc/cp/conf:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+            --tmpfs /etc/cp/conf/waap:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+            --tmpfs /etc/cp/data:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+            --tmpfs /var/log/nano_agent:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec)
+        args=()
+    fi
+    printf '\nRunning %s policy against the %s image\n' "$variant" "$WAF_TEST_KIND"
+    if [[ $WAF_TEST_KIND == custom ]]; then
+        waf_network=("container:$fog")
+    else
+        waf_network=("$network")
+    fi
+    waf=$(docker run --detach --name "$network-$variant" --network "${waf_network[@]}" \
+        --ipc private --security-opt no-new-privileges=true "${runtime[@]}" \
         --mount "type=bind,src=$fixture/proxy.conf,dst=/etc/nginx/conf.d/ci.conf,readonly" \
         --mount "type=bind,src=$policy,dst=/ext/appsec/local_policy.yaml,readonly" \
         --mount "type=bind,src=$work/ca.pem,dst=/etc/ssl/certs/$ca_hash.0,readonly" \
-        "$image" /cp-nano-agent --standalone --fog https://fog:18082 --no-upgrade)
+        "$image" "${args[@]}")
     [[ $(docker inspect --format '{{.HostConfig.Privileged}} {{.HostConfig.IpcMode}}' "$waf") == 'false private' ]]
     [[ -z $(docker port "$waf") ]]
     wait_for_policy
-    docker exec "$waf" curl --silent --show-error --fail --noproxy '*' --capath /etc/ssl/certs \
-        --max-time 5 https://fog:18082/ready >/dev/null
-    docker exec "$waf" awk '/"Registration status": "Succeeded/{ok=1} END {exit !ok}' \
-        /etc/cp/conf/orchestration_status.json
+    if [[ $WAF_TEST_KIND == custom ]]; then
+        [[ $(docker inspect --format '{{.Image}} {{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$waf") == \
+            "$image true [\"ALL\"] [\"no-new-privileges=true\"]" ]]
+        docker top "$waf" -eo uid,gid,pid,comm | awk 'NR > 1 { if ($1 != 65532 || $2 != 65532) exit 1; n++ } END { if (n < 8) exit 1 }'
+        docker export "$waf" | tar -tf - | awk '/^(bin|usr\/bin)\/(sh|bash|ash|dash|zsh|ksh|busybox|mksh|fish)$/ { print "Unexpected shell in runtime: " $0; bad=1 } END { exit bad }'
+        waf_status "$waf" registration
+    else
+        docker exec "$waf" curl --silent --show-error --fail --noproxy '*' --capath /etc/ssl/certs \
+            --max-time 5 https://fog:18082/ready >/dev/null
+        docker exec "$waf" awk '/"Registration status": "Succeeded/{ok=1} END {exit !ok}' \
+            /etc/cp/conf/orchestration_status.json
+    fi
     bash "$fixture/assert-enforcement.sh" "$waf" "$variant"
-    docker exec "$waf" sh -ec '
-        set -- /dev/shm/__cp_nano_rx_shared_memory_*__
-        test -f "$1"
-        set -- /dev/shm/__cp_nano_tx_shared_memory_*__
-        test -f "$1"
-    '
+    if [[ $WAF_TEST_KIND == custom ]]; then
+        bash "$fixture/assert-metrics.sh" "$waf" "$network" fog "$variant"
+        waf_status "$waf" ipc
+    else
+        docker exec "$waf" sh -ec '
+            set -- /dev/shm/__cp_nano_rx_shared_memory_*__
+            test -f "$1"
+            set -- /dev/shm/__cp_nano_tx_shared_memory_*__
+            test -f "$1"
+        '
+    fi
     docker rm -f "$waf" >/dev/null
     waf=''
 }
@@ -117,7 +186,6 @@ run_case() {
 run_case control "$work/control.yaml"
 run_case prevent "$fixture/local_policy.yaml"
 
-# Require two fresh registrations and update checks, not a reused enrollment.
 fog_logs=$(docker logs "$fog" 2>&1)
 awk '/"POST \/agents HTTP\/1.1" 200 / { regs++ }
      /"POST \/oauth\/token\?grant_type=client_credentials HTTP\/1.1" 200 / { tokens++ }

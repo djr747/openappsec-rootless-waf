@@ -9,24 +9,21 @@ reverse proxy with **no root processes at runtime**.
 
 | Component | Role |
 |---|---|
-| **open-appsec ML WAF** | Behavioral / machine-learning detection (not signatures) attached to NGINX through the open-appsec attachment module. Runs in the vendor *unified* container (agent + NGINX + attachment in one), so no cross-container IPC and no `--ipc=host` are required. |
-| **Rootless runtime** | The entire stack runs under an unprivileged container runtime (rootless Docker or Podman). No process runs as UID 0. |
-| **NGINX reverse proxy** | Terminates TLS and forwards to your backend, with WebSocket support and buffering disabled for streaming applications. |
-| **CrowdSec** | IP reputation + behavioral ban enforcement through the NGINX bouncer. Complements open-appsec: CrowdSec answers *who*, open-appsec answers *what*. |
-| **Automated TLS** | acme.sh / certbot as an unprivileged user-service. Both **DNS-01** and **HTTP-01** challenges are supported; renewal uses a graceful validate-then-reload. |
-| **Read-only status UI** | Observe WAF events, certificate expiry, NGINX health, and CrowdSec bans. Configuration is declarative and git-managed — never edited at runtime. |
+| **open-appsec WAF** | Custom shell-free image with the real open-appsec engine, NGINX, and attachment. The custom image is exercised by the rootless end-to-end workflow. |
+| **Rootless runtime** | The WAF image declares UID/GID 65532. The end-to-end test verifies observed process UIDs under a rootless Docker daemon. |
+| **NGINX reverse proxy** | Built into the WAF image. Production listener, TLS, and streaming configuration still need deployment validation. |
+| **CrowdSec** | Planned deployment component; not yet implemented or tested in this repository. |
+| **Automated TLS** | DNS-01 and HTTP-01 certificate renewal are not yet implemented here. |
+| **Read-only status UI** | Separate minimal image showing inspection prerequisites, NGINX and handler process state, and the native prevent counter when available. It does not edit policy or proxy configuration. |
 
-## Maintained image — no stale CVEs
+The maintained WAF image is built in this repository from a pinned Docker Hardened Alpine
+builder, a pinned open-appsec source image, and an NGINX build with the matching attachment.
+The runtime image is shell-free and starts as UID/GID 65532. The status dashboard is a separate
+read-only image and is not part of the WAF runtime.
 
-The container image is **built and maintained in this repo** and rebuilt on a schedule so it
-never carries stale base-OS or NGINX CVEs between upstream releases. Every image is scanned
-with **Snyk Container** and an SBOM is generated with Syft; a *fixable high/critical* gate
-blocks promotion of an image that still has a patched-available vulnerability.
-
-Because the WAF image is Alpine-based, the scheduled rebuild refreshes the image by rebuilding
-on a current Alpine base with the current NGINX and a matching rebuilt attachment (the
-attachment is compiled against a specific NGINX version), rather than patching OS packages
-in place. See `.github/workflows/scheduled-rebuild.yml`.
+Scheduled rebuilds, source/image vulnerability gates, and SBOM publication are not yet wired
+into GitHub Actions; the current workflow covers custom-image build, rootless UI checks, and
+real WAF enforcement only.
 
 ## Architecture
 
@@ -48,72 +45,46 @@ DMZ host (rootless)
 The open-appsec attachment inspects **proxied** traffic only. A backend must be reachable via
 `proxy_pass`; a static or `return`-only location is not inspected.
 
-## Quick start
+## Build and test
 
-1. Copy the example environment file and fill in your values:
-   ```bash
-   cp .env.example .env
-   ```
-2. Review the declarative config:
-   - `config/appsec/local_policy.yaml` — open-appsec WAF policy (mode, confidence, logging).
-   - `docker/waf/conf.d/default.conf` — the NGINX reverse-proxy server block.
-3. Build and start the stack with your rootless runtime:
-   ```bash
-   docker compose up -d
-   ```
-4. Confirm the WAF is enforcing (benign request passes, an attack pattern is blocked with 403)
-   and that the status UI is reachable.
-
-## Credential-free WAF integration test
-
-On an amd64 Linux host with rootless Docker, Bash, OpenSSL, and `jq`, run:
+On a Linux host with a rootless Docker daemon, Bash, OpenSSL, `jq`, and Python 3:
 
 ```bash
-bash tests/e2e/run.sh
+docker build -t openappsec-rootless-waf:dev docker/waf
+WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/e2e/run.sh
+docker build -t openappsec-rootless-waf-status:dev docker/status-ui
+STATUS_UI_TEST_IMAGE=openappsec-rootless-waf-status:dev bash tests/ui/run.sh
 ```
 
-The [GitHub Actions workflow](.github/workflows/waf-e2e.yml) runs the same test.
-It starts the pinned vendor unified image twice on an internal Docker network,
-without host IPC, published ports, or existing agent state. Only the external Fog
-API is mocked. The agent verifies TLS using a CA created for that run; the real
-orchestrator compiles and distributes the policy to the real transaction handler.
+The WAF test builds two fresh instances of the project image, uses a separate Fog-only
+fixture, and checks the real handler event, 403 response, origin absence, allowed traffic,
+process UIDs, shell-free runtime, and private metrics listener. Fog and WAF use separate
+private IPC namespaces; sharing a network namespace in this rootless test does not share IPC.
+The status UI test uses a disposable metrics fixture. Neither test fixture is copied into the
+WAF runtime image. GitHub Actions runs both tests against the image artifacts it just built.
 
-A benign test path must return 200 at the origin and through the proxy under the
-control policy. With the deny exception enabled, the same proxied request must
-return 403, produce a `Prevent` event from the transaction handler, and never reach
-the origin. A separate allowed request must still reach the origin. This verifies
-policy enforcement through the real NGINX attachment and IPC; it does not benchmark
-ML classification or test the cloud-managed model.
+Production deployment wiring for CrowdSec, certificate renewal, isolated KVM networking,
+streaming, managed policy, and behavioral-detection validation remains outstanding. The
+current `compose.yaml` is a deployment sketch, not a verified production stack.
 
 ## Configuration
 
-All configuration is **declarative and git-managed**. There is no write UI for the WAF or
-proxy configuration — changing policy means editing the config and redeploying, which keeps
-the enforcement surface auditable and reversible.
+- `config/appsec/local_policy.yaml` — the checked-in policy used by the integration test.
+- `docker/waf/nginx.conf` — the custom image's base NGINX configuration.
 
-- `.env` — environment-specific values (hostname, backend upstream, certificate email,
-  optional open-appsec managed-agent token). Gitignored; only `.env.example` is committed.
-- `config/appsec/local_policy.yaml` — the open-appsec policy.
-- `docker/waf/conf.d/default.conf` — the reverse-proxy server block, including real-client-IP
-  handling for tunneled routes.
-
-### Tunneled vs direct routes
-
-If the service is fronted by a tunnel that forwards the real client IP in a header (for
-example `CF-Connecting-IP`), declare the tunneled route in the config so the WAF attributes
-the real client rather than the tunnel's egress address. Direct (LAN-only) routes use the
-actual source address and must never trust tunnel headers.
+Production route configuration and forwarded-client-IP trust are not yet wired into a verified
+Compose deployment. Do not enable forwarded client-IP headers without an explicit trusted-proxy
+source range.
 
 ## Security model
 
-- **No root at runtime.** Every process runs unprivileged; a container compromise lands as
-  an unprivileged user, not root.
-- **Read-only enforcement surface.** NGINX configuration and the open-appsec policy are
-  mounted read-only; only runtime paths (logs, IPC, agent state) are writable.
-- **No write UI.** The status UI is read-only. Configuration changes flow through git and a
-  validate-then-apply pipeline.
-- **Scanned images.** Snyk Container + SBOM + a fixable-high/critical gate; scheduled rebuilds
-  keep the base and NGINX current.
+- **Non-root runtime.** The WAF custom image starts as UID/GID 65532; its end-to-end test
+  checks observed WAF processes under the rootless daemon.
+- **Read-only runtime test.** The integration test starts the WAF read-only, drops all
+  capabilities, and mounts policy and NGINX test configuration read-only.
+- **Read-only UI.** The dashboard only reads allowlisted health/metrics signals. Policy and
+  proxy configuration remain outside the UI.
+- **Image scanning and scheduled rebuilds are not yet configured.**
 
 ## License
 
