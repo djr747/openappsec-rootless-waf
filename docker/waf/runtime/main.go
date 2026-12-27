@@ -47,7 +47,7 @@ var services = []service{
 func vendorCommand(cmd string) []string {
 	switch cmd {
 	case "/etc/cp/bin/yq eval /etc/cp/conf/local_policy.yaml -o json":
-		return []string{"/etc/cp/bin/yq", "eval", "/etc/cp/conf/local_policy.yaml", "-o", "json"}
+		return []string{"yq-policy-json"}
 	case "nginx -t 2>&1; echo $?":
 		return []string{"nginx-test"}
 	case "nginx -s reload 2>&1;":
@@ -91,6 +91,12 @@ func nativeCommand(raw string) error {
 		return fmt.Errorf("vendor command is not supported by the native launcher: %q", raw)
 	}
 	switch parts[0] {
+	case "yq-policy-json":
+		ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		defer stop()
+		cmd := exec.CommandContext(ctx, "/etc/cp/bin/yq", "eval", "/etc/cp/conf/local_policy.yaml", "-o", "json")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		return cmd.Run()
 	case "nginx-test":
 		testNginxForVendor()
 	case "nginx-reload":
@@ -131,11 +137,7 @@ func nativeCommand(raw string) error {
 		}
 		fmt.Println("/etc/ssl")
 	default:
-		ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
-		defer stop()
-		cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		return cmd.Run()
+		return fmt.Errorf("native launcher command is not implemented: %q", parts[0])
 	}
 	return nil
 }

@@ -16,7 +16,7 @@ func TestVendorCommandPolicy(t *testing.T) {
 		in   string
 		want []string
 	}{
-		{"/etc/cp/bin/yq eval /etc/cp/conf/local_policy.yaml -o json", []string{"/etc/cp/bin/yq", "eval", "/etc/cp/conf/local_policy.yaml", "-o", "json"}},
+		{"/etc/cp/bin/yq eval /etc/cp/conf/local_policy.yaml -o json", []string{"yq-policy-json"}},
 		{"/etc/cp/watchdog/cp-nano-watchdog --status --verbose --service cp-nano-http-transaction-handler --id 1", []string{"status", "handler"}},
 		{"/etc/cp/watchdog/cp-nano-watchdog --status --verbose --service cp-nano-http-transaction-handler --id 9", nil},
 		{"/etc/cp/bin/yq eval /etc/cp/data/secret -o json", nil},
