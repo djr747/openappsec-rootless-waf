@@ -35,9 +35,11 @@ jobs:
         run: bash tests/config/validate-compose.sh
       - name: Check provisioning and certificate scripts
         run: |
-          for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh; do
+          for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh; do
             bash -n "$script"
           done
+      - name: Validate hardened runtime base and artifact stages
+        run: bash tests/config/validate-image-stages.sh
       - name: Run runtime unit tests
         working-directory: docker/waf/runtime
         run: GO111MODULE=off go test -v main.go metrics.go status.go nginx.go drop_bridge.go main_test.go
@@ -95,7 +97,7 @@ jobs:
         env:
           STATUS_UI_TEST_IMAGE: openappsec-rootless-waf-status:ci
         run: |
-          docker build --tag "$STATUS_UI_TEST_IMAGE" docker/status-ui
+          docker buildx bake --file docker-bake.hcl status-ui --set status-ui.tags="$STATUS_UI_TEST_IMAGE"
           bash tests/ui/run.sh
 
   waf-image-build:
@@ -127,7 +129,7 @@ jobs:
           password: ${{ secrets.DOCKER_HUB_RO_PAT }}
       - name: Build the complete WAF container image
         run: |
-          docker build --tag openappsec-rootless-waf:ci docker/waf
+          docker buildx bake --file docker-bake.hcl waf --set waf.tags=openappsec-rootless-waf:ci
           docker save openappsec-rootless-waf:ci -o "$RUNNER_TEMP/waf-image.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

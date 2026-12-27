@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
-ARG GO_BUILD=docker.io/library/golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe
-ARG OPENAPPSEC_SOURCE=ghcr.io/openappsec/agent-unified@sha256:94d669cad15b40b4bef568abb0b00b09823b98276fa9c7154ae60961184a096e
-ARG DHI_BUILD=dhi.io/alpine-base:3.24-dev@sha256:997640aa063978bb275e6343b4b1c5bf6bb50a74abdc4cd3f2201c0588bc13db
+ARG GO_BUILD
+ARG OPENAPPSEC_SOURCE
+ARG DHI_BUILD
+ARG DHI_RUNTIME
 
 FROM ${OPENAPPSEC_SOURCE} AS vendor
 COPY install-vendor.sh /tmp/install-vendor.sh
@@ -36,16 +37,20 @@ COPY --from=compat /libwafexec.so /opt/waf/libwafexec.so
 COPY --from=launcher /waf-runtime /usr/local/bin/waf-runtime
 COPY nginx.conf /etc/nginx/nginx.conf
 RUN mkdir -p /etc/nginx/conf.d /etc/cp/conf /etc/cp/data /var/log/nano_agent /tmp/waf-run /etc/waf/certs /var/lib/acme-webroot && \
-    chown -R 65532:65532 /etc/cp /var/log/nano_agent /tmp/waf-run && \
-    mkdir -p /tmp/waf-build && cp /bin/busybox /tmp/waf-build/busybox && \
-    /tmp/waf-build/busybox find /bin /sbin /usr/bin /usr/sbin -type l | \
-      while IFS= read -r link; do \
-        case "$(/tmp/waf-build/busybox readlink "$link")" in *busybox) /tmp/waf-build/busybox rm -f "$link";; esac; \
-      done && \
-    /tmp/waf-build/busybox rm -rf /bin/busybox /tmp/waf-build /bin/sh /usr/bin/sh /bin/ash /usr/bin/ash
+    chown -R 65532:65532 /etc/cp /var/log/nano_agent /tmp/waf-run /etc/waf /var/lib/acme-webroot
 
-FROM scratch AS runtime
-COPY --from=rootfs / /
+FROM ${DHI_RUNTIME} AS runtime
+USER 0
+RUN rm -f /bin/busybox /bin/sh /bin/ash /usr/bin/sh /usr/bin/ash
+COPY --chown=65532:65532 --from=rootfs /etc/cp /etc/cp
+COPY --chown=65532:65532 --from=rootfs /etc/nginx /etc/nginx
+COPY --chown=65532:65532 --from=rootfs /etc/waf /etc/waf
+COPY --chown=65532:65532 --from=rootfs /var/lib/acme-webroot /var/lib/acme-webroot
+COPY --chown=65532:65532 --from=rootfs /var/log/nano_agent /var/log/nano_agent
+COPY --chown=65532:65532 --from=rootfs /usr/lib /usr/lib
+COPY --chown=65532:65532 --from=rootfs /usr/sbin/nginx /usr/sbin/nginx
+COPY --chown=65532:65532 --from=rootfs /usr/local/bin/waf-runtime /usr/local/bin/waf-runtime
+COPY --chown=65532:65532 --from=rootfs /opt/waf /opt/waf
 USER 65532:65532
 ENV HOME=/tmp \
     LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/vendor-lib:/opt/waf/nginx-lib \

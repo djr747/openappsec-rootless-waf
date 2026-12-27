@@ -7,9 +7,10 @@ version: 2
 # exist as Dependabot secrets in the repo settings, in addition to the Actions
 # secrets the build/scan workflows use. Same values in both stores.
 #
-# No `replaces-base`: the Dockerfile also uses public Docker Hub images
-# (crowdsec, acme.sh), which Dependabot checks by default. Setting
-# replaces-base would make dhi.io override the Docker Hub base and drop those.
+# Image references are held in docker-bake.hcl. DHI and Go bases use mutable,
+# versioned tags and the Bake targets set pull=true, so regular and scheduled
+# builds resolve current layers instead of freezing a digest in the Dockerfile.
+# OPENAPPSEC_SOURCE remains digest-addressed in that external build file.
 # ---------------------------------------------------------------------------
 registries:
   dhi:

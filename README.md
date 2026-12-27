@@ -1,35 +1,35 @@
 # openappsec-rootless-waf
 
-A project-owned, rootless Docker WAF image combining the real open-appsec engine and NGINX attachment. One image can proxy multiple independently configured applications; route changes are NGINX configuration changes, not image rebuilds. CrowdSec is retired from this project and is not deployed or required.
+A project-owned, rootless Docker WAF image combining the real open-appsec engine and NGINX attachment. One image can proxy multiple independently configured applications; route changes are NGINX configuration changes, not image rebuilds. CrowdSec proxy-layer IP reputation is part of the required design; its bouncer integration and acceptance test are not yet complete.
 
 The selected KVM reference guest is Debian 13 with a hardened cloud-init baseline. This is a reproducible target, not a claim that Debian is universally the most secure operating system. The guest build and its security-state validation are documented in [VM build and deployment](docs/virtual-machine.md).
 
 ## What is implemented
 
-- A maintained shell-free WAF image on a pinned hardened, musl-compatible base. The image starts as UID/GID 65532. CI checks the exact built image under a rootless Docker daemon, with no host IPC or privileged mode.
+- A maintained shell-free WAF image on DHI Alpine 3.24 runtime, distinct from DHI build stages, with UID/GID 65532. The build pulls the mutable versioned tags so base-image fixes flow into normal rebuilds. CI checks the exact built image under a rootless Docker daemon, with no host IPC or privileged mode.
 - Credential-free end-to-end policy enforcement using the real open-appsec processes and attachment, with only the external Fog endpoint mocked. CI checks the Prevent event, 403, origin absence, allowed traffic, and the private deny metric.
 - Two generic, independently configured NGINX routes: one tunnel-facing and one direct-facing, with separate upstreams. Examples include WebSocket forwarding, keepalive, request-size and rate/connection limits, TLS configuration, safe HTTP handling, and a long-lived unbuffered event route. CI runs `nginx -t` against the exact custom image.
 - A KVM/libvirt guest build script and Debian 13 cloud-init hardening configuration, plus a rootless Compose deployment template.
 - Certbot HTTP-01 and RFC 2136 DNS-01 reference flows, a user-level renewal timer, and a validate-before-reload certificate deployment hook. Hook behavior has regression tests; no real ACME provider issuance or renewal is claimed.
 - Separate CI and security workflows for runtime, image, UI, CodeQL, Snyk Code, Snyk Container, SBOM, and fix-aware container CVE gate behavior.
 
-The complete requirements and their current acceptance evidence are in [docs/requirements.md](docs/requirements.md). Items that still need live VM, ACME, route-level or backup/restore verification are explicitly marked not accepted there.
+The complete requirements and current acceptance evidence are in [docs/requirements.md](docs/requirements.md). The local open-appsec policy example is [`examples/appsec/local_policy.yaml`](examples/appsec/local_policy.yaml); Compose mounts it read-only. It demonstrates an explicit `prevent-learn` mode and a 403 response. Review and adapt it before production use; example policy is not proof of enforcement. Advanced NGINX routes live in [`examples/nginx/conf.d`](examples/nginx/conf.d/).
 
 ## Build and verify locally
 
 On a Linux host with a rootless Docker daemon, Bash, OpenSSL, `jq`, Python 3, and the project's Docker Hardened Images registry access:
 
 ```bash
-docker build -t openappsec-rootless-waf:dev docker/waf
+docker buildx bake --file docker-bake.hcl waf --set waf.tags=openappsec-rootless-waf:dev
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/e2e/run.sh
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/config/validate-nginx-examples.sh
 python3 -m unittest discover -s tests/vm -v
 python3 -m unittest discover -s tests/certificates -v
 bash tests/config/validate-compose.sh
-for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh; do
+for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh; do
   bash -n "$script"
 done
-docker build -t openappsec-rootless-waf-status:dev docker/status-ui
+docker buildx bake --file docker-bake.hcl status-ui --set status-ui.tags=openappsec-rootless-waf-status:dev
 STATUS_UI_TEST_IMAGE=openappsec-rootless-waf-status:dev bash tests/ui/run.sh
 ```
 
@@ -63,7 +63,7 @@ The diagram describes the repository's target wiring. The examples are sanitized
 ## Security and verification boundaries
 
 - The container is tested as UID/GID 65532 under a rootless host runtime, with a read-only root filesystem, dropped capabilities, and private IPC.
-- The custom image is the image under test; a stock vendor image is not accepted as evidence for custom-image properties.
+- The custom image is the image under test; the public upstream agent image is not accepted as evidence for custom-image properties.
 - A successful HTTP response, healthy NGINX process, or successful metrics scrape alone does not prove WAF enforcement.
 - The guest's cloud-init rules are a baseline. Operators must validate the actual guest after boot and configure the isolated KVM network at the hypervisor boundary.
 - Public repository examples must stay generic. Do not add personal addresses, hostnames, VLANs, service identities, DNS records, or credentials.

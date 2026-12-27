@@ -11,10 +11,11 @@ proxied-service identities, or credentials.
 
 Build a reusable, open-source reverse-proxy WAF appliance for a dedicated KVM
 virtual machine on an isolated DMZ network. The reference deployment protects
-one or more web applications; it is not a single-application image. The stack
-uses NGINX with the real open-appsec behavioral/ML WAF and attachment, plus
-external automated TLS management. CrowdSec is retired from the target design
-and must not be reintroduced. KVM is required, not LXC. Debian 13 is the
+one or more web applications; it is not a single-application image. This target
+combines NGINX, the real open-appsec behavioral/ML WAF and attachment, CrowdSec
+proxy-layer IP reputation, and external automated TLS management. CrowdSec is
+required at the NGINX remediation layer; the bouncer implementation and
+acceptance test are currently not complete. KVM is required, not LXC. Debian 13 is the
 repository's reproducible reference guest baseline, selected for its official
 cloud image and cloud-init support; it is not represented as universally more
 secure than other operating systems. The host operating system and the VM are
@@ -33,8 +34,10 @@ being proxied. Examples use values such as `app-one.example.test` and
 
 ## 2. Custom image requirements
 
-- Build and maintain a project-owned image on a pinned, hardened, musl-compatible
-  Docker Hardened Alpine base.
+- Build and maintain a project-owned image on a versioned, musl-compatible
+  Docker Hardened Alpine base. Use the runtime tag for the final stage and the
+  development tag only for build stages. Resolve mutable tags afresh during
+  regular builds so published base-image fixes are incorporated.
 - Keep open-appsec and NGINX on supported versions. Compile the real open-appsec
   NGINX attachment against the exact NGINX version shipped in the image.
 - Keep build tools, package managers, shells, test fixtures, test certificates,
@@ -45,9 +48,9 @@ being proxied. Examples use values such as `app-one.example.test` and
 - Start with a read-only root filesystem and read-only policy/proxy
   configuration. Grant writes only to the specific IPC, temporary, log, and
   agent-state paths that are required and documented.
-- Keep the real vendor orchestrator, agent, attachment registrator, transaction
-  handler, NGINX module, IPC, and verdict path. Do not replace vendor processes
-  or IPC with test doubles in acceptance tests.
+- Keep the real open-appsec orchestration, agent, attachment registrator,
+  transaction handler, NGINX module, IPC, and verdict path. Do not replace these
+  runtime processes with test doubles in acceptance tests.
 
 ## 3. NGINX application and route requirements
 
@@ -68,10 +71,10 @@ being proxied. Examples use values such as `app-one.example.test` and
   routes. Do not assume the same buffering, timeout, or retry policy is correct
   for every application.
 - Load the open-appsec attachment module once in the base `nginx.conf`. Enable
-  inspection on each protected proxied server using the vendor-supported
-  attachment directive. Validate all shipped route examples against the exact
-  built image with `nginx -t`, then exercise representative routes through the
-  real attachment.
+  inspection on each protected proxied server using the supported
+  open-appsec attachment directive. Validate all shipped route examples against
+  the exact built image with `nginx -t`, then exercise representative routes
+  through the real attachment.
 - Support multiple hostnames, certificates, and backends without requiring the
   proxy to be rebuilt. Unknown hosts fail closed rather than falling through to
   an application.
@@ -115,9 +118,13 @@ being proxied. Examples use values such as `app-one.example.test` and
 - Support an outbound tunnel connector and document independent connector
   placement for redundancy. Do not require inbound internet access to the VM
   when the selected exposure model is tunnel-only.
-- CrowdSec is explicitly retired from this project. Do not deploy it, add a
-  bouncer, or describe it as a required security layer. The payload-inspection
-  and IP-reputation boundary must not be used to justify reintroducing it.
+- CrowdSec is required as a proxy-layer IP-reputation control. The NGINX
+  bouncer must consult an operator-managed CrowdSec LAPI and enforce bans before
+  a request reaches an application. It must preserve trusted tunnel-client
+  attribution and never trust forwarded headers on direct routes. Bouncer
+  credentials must stay outside the image and source control. Do not move
+  decisions into a host firewall or router. The bouncer implementation, real
+  LAPI fixture, and deny/allow acceptance test are currently outstanding.
 - Preserve real-client attribution for declared tunnel routes and do not trust
   forwarded headers on direct routes.
 
@@ -177,7 +184,7 @@ not on intended future work.
 | Guest OS selection and KVM provisioning | Threat-model rationale, reproducible guest build, and security-state checks | Debian 13 is selected as a reproducible reference baseline; cloud-init/KVM build artifacts and unit tests exist, but no guest boot/hardening run has been verified |
 | KVM DMZ network attachment | Hypervisor-neutral guidance and verified guest attachment | The script requires an existing operator-selected libvirt network and does not modify it; live network attachment is not verified |
 | Certificate issuance/renewal | DNS-01 and HTTP-01 renewal tests plus validate-before-reload behavior | HTTP-01 and RFC2136 DNS-01 paths are documented; deployment-hook rollback tests pass, but no ACME issuance or renewal has been run with a real provider |
-| CrowdSec | Explicitly retired; no service, bouncer, or acceptance test is in scope | Retired by user direction; no service, bouncer, or runtime image component is present |
+| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Required; not implemented or accepted. Do not describe CrowdSec as retired. |
 | Tunnel route declaration and real-IP trust | Config-defined route class and positive/negative trust tests | Tunnel and direct route examples declare separate trust rules; positive/negative source-attribution E2E remains missing |
 | Recovery, update, backup, rollback | Documented and exercised VM lifecycle procedures | Update and recovery guidance is documented; encrypted backup/restore and live rollback drills remain unaccepted |
 | Security workflows and fix-aware Snyk gate | Exact-image reports, SBOMs, source analysis, gate behavior tests | Configured and CI-verified; see [CI and security scanning](ci-security.md) |

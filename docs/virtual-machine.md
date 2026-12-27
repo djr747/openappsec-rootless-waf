@@ -2,13 +2,19 @@
 
 This guide is the generic KVM reference path for the project-owned WAF image. It is not tied to any operator's hypervisor, address plan, DNS provider, or proxied application. Copy the examples into a private deployment directory and supply the actual values there.
 
+## Runbook phase 0 — Scope and stop conditions
+
+Use this procedure to create a new Debian 13 KVM guest, validate its operating-system hardening, deploy the project image, and establish recovery paths. It changes guest state and creates a VM; run it only on a disposable or operator-approved KVM target. It does not configure the hypervisor network, VLANs, external firewall, production DNS, or application backends. Stop before creation if the selected libvirt network is not already isolated and approved, if the required ingress/admin CIDRs are unknown, or if the image checksum verification fails. Keep credentials and operator-specific addresses in private files, never in this repository.
+
 ## OS choice and security boundary
 
 The reference guest is Debian 13 (Trixie) using Debian's official generic-cloud QEMU image. This is a concrete, reproducible engineering baseline, not a claim that Debian or any other general-purpose distribution is universally "the most secure." Security depends on the threat model, enabled services, update policy, kernel and hypervisor configuration, identity boundaries, and operational maintenance. This repository does not publish a comparative security ranking. Debian's official cloud image documentation identifies generic-cloud images as suitable for cloud-init environments and local QEMU use; the build script verifies the download against the SHA-512 value pinned in `scripts/build-kvm-vm.sh`, not against a remotely fetched manifest. When Debian republishes the moving `latest` URL, the build intentionally fails closed until the image and checksum pin are reviewed and updated together.[1]
 
 The host and guest are separate security boundaries. The VM build script does not install host packages, create or alter a libvirt network, edit a host firewall, or configure a VLAN. The operator must provide an existing isolated KVM/libvirt network and the approved ingress and administration source CIDRs.
 
-## Build the Debian guest
+The build inputs are centralized in [`docker-bake.hcl`](../docker-bake.hcl), not hard-coded in the Dockerfiles. DHI and Go use mutable versioned tags; the Bake targets use `pull = true`, so normal builds resolve updated base layers rather than waiting for a digest bump. The open-appsec source is kept digest-addressed in that same file because it supplies the engine binaries and attachment inputs.
+
+## Runbook phase 1 — Build the Debian guest
 
 Run `scripts/build-kvm-vm.sh` on the KVM host with Bash, Python 3, `curl`, `sha512sum`, `qemu-img`, `virt-install`, `virsh`, and `cloud-localds` installed. The storage directory must be an existing libvirt-accessible directory. The script refuses to overwrite a VM disk or seed with the selected name. It downloads the official Debian 13 generic-cloud image, verifies its pinned SHA-512, renders cloud-init, creates a qcow2 guest disk and seed ISO, then defines and autostarts the VM on the already-existing network named by the operator.
 
@@ -34,7 +40,7 @@ CIDR variables accept comma-separated IPv4 and IPv6 networks. The guest nftables
 
 The cloud-init configuration creates a dedicated `waf-runtime` account, installs Docker CE and its rootless extras, configures subordinate UID/GID ranges, enables user lingering and the rootless user service, and disables the rootful Docker service/socket. It enables nftables, AppArmor, persistent journald, systemd time synchronization, and unattended security updates. SSH permits only public-key authentication for the named operator account and disallows root login. The seed does not enable automatic reboots: schedule controlled maintenance reboots after updates that require them, verify WAF enforcement and monitoring afterward, and return traffic only after the checks pass.
 
-## Validate first boot and guest hardening
+## Runbook phase 2 — Validate first boot and guest hardening
 
 Use the hypervisor's ordinary console to wait for cloud-init to finish. Do not treat a successful VM definition as a successful guest build. Run these read-only checks inside the guest:
 
@@ -57,21 +63,21 @@ sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -
 
 The Docker output must identify rootless security mode. `cloud-init status` must report completion; the firewall, AppArmor, time, and update checks must succeed; rootful Docker must be disabled; and lingering plus the rootless user service must persist through a reboot. Check `journalctl -u cloud-final` and the persistent journal if provisioning fails. Correct cloud-init input and rebuild a fresh disposable guest rather than weakening a hardening control to make a failed boot look green.
 
-## Prepare the rootless image deployment
+## Runbook phase 3 — Prepare the rootless image deployment
 
 Build the exact custom image on the guest with a rootless daemon. For private Docker Hardened Images pulls, authenticate using the operator's read-only registry credentials without putting them in Git or the image:
 
 ```bash
 cd /opt/waf
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker info
-sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker build --tag openappsec-rootless-waf:deployment docker/waf
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker buildx bake --file docker-bake.hcl waf --set waf.tags=openappsec-rootless-waf:deployment
 ```
 
-Cloud-init creates an empty `/opt/waf` directory owned by `waf-runtime`. On a fresh guest, replace only that empty directory with a checkout of this repository; `rmdir` will refuse to remove it if it already contains files:
+Cloud-init creates an empty `/opt/waf` directory owned by `waf-runtime`. Keep it and populate it without giving the account write access to `/opt` itself:
 
 ```bash
-sudo rmdir /opt/waf
-sudo -u waf-runtime git clone --depth 1 https://github.com/djr747/openappsec-rootless-waf.git /opt/waf
+sudo -u waf-runtime git clone --depth 1 https://github.com/djr747/openappsec-rootless-waf.git /home/waf-runtime/openappsec-rootless-waf
+sudo -u waf-runtime cp -a /home/waf-runtime/openappsec-rootless-waf/. /opt/waf/
 cd /opt/waf
 sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.config/waf
 sudo -u waf-runtime install -m 0600 examples/deployment/agent.env.example /home/waf-runtime/.config/waf/agent.env
@@ -115,7 +121,7 @@ sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -
 
 The rootless user service is expected to remain active after logout because cloud-init enabled lingering. Verify `systemctl --user status waf-compose.service waf-cert-renew.timer` and reboot the guest once before treating boot persistence as accepted.
 
-## Automated TLS: DNS-01 and HTTP-01
+## Runbook phase 4 — Install certificates and validate renewal
 
 The NGINX templates keep private keys outside the image and read certificates from `/etc/waf/certs/<cert-name>/`. The Compose template mounts that host directory read-only. The unprivileged Certbot renewal unit calls `scripts/certificates/deploy-certificate.sh`, which stages a certificate and key, grants read access only to the mapped WAF UID, validates the NGINX configuration inside the running container, and requests a reload only after validation succeeds. If validation or reload fails, the hook restores the previous certificate directory. Its behavior is regression-tested with success and failure fixtures; the repository does not claim that a live ACME provider or a production renewal has been exercised.
 
@@ -149,7 +155,7 @@ DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock" certbot --config-dir /home/w
 
 After a successful first issuance, the deploy hook installs the certificate and reloads NGINX. The timer runs `certbot renew` twice daily; Certbot renews only certificates that are due. Verify renewal state with `certbot certificates` and a manual dry run using the selected authenticator, then inspect the user service journal. A dry run does not prove a production provider's DNS/API credentials or edge forwarding; those remain operator-specific acceptance checks.
 
-## Update, backup, rollback, and recovery
+## Runbook phase 5 — Update, back up, roll back, and recover
 
 Keep the VM image and the WAF container image as separate release units. To update the image, build and scan the candidate, run the exact-image E2E and NGINX configuration tests, then update the private Compose image reference and recreate the container. Do not replace the currently running image until its candidate is verified. Preserve the previous image tag and the prior private configuration so rollback is a Compose image/config rollback, not an in-place mutation of the running container.
 
@@ -157,9 +163,13 @@ Back up the VM definition and encrypted guest data through the operator's approv
 
 For a failed guest provisioning run, inspect cloud-init and system logs from the console. For a failed WAF startup, inspect `docker compose logs waf`, the rootless daemon journal, and the mounted persistent agent logs. Do not clear or replace `/etc/cp/data` without preserving a secure backup; doing so can lose enrollment state and force a new registration. If the WAF fails its enforcement check, remove it from traffic at the operator-controlled ingress and restore the last verified image/configuration.
 
-## NGINX examples
+## NGINX and policy examples
 
-The route templates are under [`examples/nginx/conf.d`](../examples/nginx/conf.d/). They contain two hosts and independent upstreams; they demonstrate tunnel-source-only forwarded-IP trust, direct-route source attribution, WebSocket upgrade headers, upstream keepalive, request-size and connection/rate limits, TLS settings, safe HTTP redirection, and a distinct unbuffered long-lived event route. The test at `tests/config/validate-nginx-examples.sh` runs `nginx -t` inside the exact custom image with temporary test certificates. This is syntax validation, not route-level end-to-end acceptance: deployment-specific connector attribution and real backend streaming still need an E2E gate.
+The local open-appsec policy example is [`../examples/appsec/local_policy.yaml`](../examples/appsec/local_policy.yaml). It explicitly selects `prevent-learn` and a 403 custom response; `detect-learn` alone does not block. Compose mounts this file read-only. Review and adapt it for production and prove its behavior through a real proxied request.
+
+The route templates are under [`../examples/nginx/conf.d`](../examples/nginx/conf.d/). They contain two hosts and independent upstreams; they demonstrate tunnel-source-only forwarded-IP trust, direct-route source attribution, WebSocket upgrade headers, upstream keepalive, request-size and connection/rate limits, TLS settings, safe HTTP redirection, and a distinct unbuffered long-lived event route. The test at `../tests/config/validate-nginx-examples.sh` runs `nginx -t` inside the exact custom image with temporary test certificates. This is syntax validation, not route-level end-to-end acceptance: deployment-specific connector attribution and real backend streaming still need an E2E gate.
+
+Before production use, note that the required CrowdSec proxy-layer bouncer is not yet present in this build; do not treat this image as enforcing CrowdSec decisions. See the explicit outstanding acceptance item in [`requirements.md`](requirements.md).
 
 ## Acceptance status
 

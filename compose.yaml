@@ -21,7 +21,7 @@ services:
       - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18443:8443"
     volumes:
       - ./deployment/nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./config/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
+      - ./examples/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
       - ${WAF_CERT_ROOT:?Set the private certificate root}:/etc/waf/certs:ro
       - ${WAF_ACME_WEBROOT:?Set the HTTP-01 webroot}:/var/lib/acme-webroot:ro
       - ${WAF_STATE_ROOT:?Set the persistent state root}/data:/etc/cp/data:rw
