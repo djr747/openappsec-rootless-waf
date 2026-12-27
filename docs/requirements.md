@@ -14,8 +14,8 @@ virtual machine on an isolated DMZ network. The reference deployment protects
 one or more web applications; it is not a single-application image. This target
 combines NGINX, the real open-appsec behavioral/ML WAF and attachment, CrowdSec
 proxy-layer IP reputation, and external automated TLS management. CrowdSec is
-required at the NGINX remediation layer; the bouncer implementation and
-acceptance test are currently not complete. KVM is required, not LXC. Debian 13 is the
+required at the NGINX remediation layer; the real bouncer and exact-image
+acceptance test are implemented and pass hosted CI. KVM is required, not LXC. Debian 13 is the
 repository's reproducible reference guest baseline, selected for its official
 cloud image and cloud-init support; it is not represented as universally more
 secure than other operating systems. The host operating system and the VM are
@@ -125,7 +125,8 @@ being proxied. Examples use values such as `app-one.example.test` and
   credentials must stay outside the image and source control. Do not move
   decisions into a host firewall or router. The real NGINX bouncer, external
   LAPI fixture, Compose secret mount, and rootless exact-image acceptance test
-  are implemented; hosted E2E evidence is pending for this revision.
+  are implemented; the exact-image hosted E2E passed on commit
+  `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e`.
 - Preserve real-client attribution for declared tunnel routes and do not trust
   forwarded headers on direct routes.
 
@@ -185,7 +186,7 @@ not on intended future work.
 | Guest OS selection and KVM provisioning | Threat-model rationale, reproducible guest build, and security-state checks | Debian 13 is selected as a reproducible reference baseline; cloud-init/KVM build artifacts and unit tests exist, but no guest boot/hardening run has been verified |
 | KVM DMZ network attachment | Hypervisor-neutral guidance and verified guest attachment | The script requires an existing operator-selected libvirt network and does not modify it; live network attachment is not verified |
 | Certificate issuance/renewal | DNS-01 and HTTP-01 renewal tests plus validate-before-reload behavior | HTTP-01 and RFC2136 DNS-01 paths are documented; deployment-hook rollback tests pass, but no ACME issuance or renewal has been run with a real provider |
-| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Bouncer and external-only LAPI fixture are implemented; local image build and config checks pass. Exact-image rootless enforcement test is wired into CI; hosted result for this SHA is pending. Production LAPI connectivity and operator-specific trust settings remain deployment validation. |
+| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Exact-image rootless CrowdSec enforcement E2E passed in hosted CI on `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e`. Production LAPI connectivity and operator-specific trust settings remain deployment validation. |
 | Tunnel route declaration and real-IP trust | Config-defined route class and positive/negative trust tests | Tunnel and direct route examples declare separate trust rules; positive/negative source-attribution E2E remains missing |
 | Recovery, update, backup, rollback | Documented and exercised VM lifecycle procedures | Update and recovery guidance is documented; encrypted backup/restore and live rollback drills remain unaccepted |
 | Security workflows and fix-aware Snyk gate | Exact-image reports, SBOMs, source analysis, gate behavior tests | Configured and CI-verified; see [CI and security scanning](ci-security.md) |
