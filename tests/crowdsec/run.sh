@@ -28,6 +28,7 @@ cleanup() {
 trap cleanup EXIT
 [[ $(docker info --format '{{json .SecurityOptions}}') == *'"name=rootless"'* ]] || { echo 'CrowdSec integration test requires rootless Docker' >&2; exit 1; }
 mkdir -p "$work/conf" "$work/bouncer"
+chmod 0755 "$work/conf" "$work/bouncer"
 cat >"$work/conf/00-crowdsec-test.conf" <<'EOF'
 server {
     listen 8080;
