@@ -11,12 +11,15 @@ ARG NGX_DEVEL_KIT_VERSION
 FROM ${OPENAPPSEC_SOURCE} AS openappsec-source
 ARG CROWDSEC_BOUNCER_VERSION
 ARG CROWDSEC_LUA_VERSION
+ARG LUA_RESTY_CORE_VERSION
+ARG LUA_RESTY_LRUCACHE_VERSION
 COPY scripts/image/install-openappsec.sh /tmp/install-openappsec.sh
 COPY scripts/image/configure-openappsec.py /tmp/configure-openappsec.py
 COPY scripts/image/install-crowdsec.sh /tmp/install-crowdsec.sh
 RUN /bin/sh /tmp/install-openappsec.sh && \
     python3 /tmp/configure-openappsec.py /output/opt/waf/seed && \
-    /bin/sh /tmp/install-crowdsec.sh "$CROWDSEC_BOUNCER_VERSION" "$CROWDSEC_LUA_VERSION"
+    /bin/sh /tmp/install-crowdsec.sh "$CROWDSEC_BOUNCER_VERSION" "$CROWDSEC_LUA_VERSION" \
+        "$LUA_RESTY_CORE_VERSION" "$LUA_RESTY_LRUCACHE_VERSION"
 
 FROM ${GO_BUILD} AS launcher
 WORKDIR /src
