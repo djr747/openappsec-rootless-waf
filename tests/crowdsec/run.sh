@@ -13,15 +13,15 @@ waf=''
 cleanup() {
   status=$?
   trap - EXIT
-  [[ -z $waf ]] || docker rm -f "$waf" >/dev/null || status=1
-  [[ -z $origin ]] || docker rm -f "$origin" >/dev/null || status=1
-  [[ -z $lapi ]] || docker rm -f "$lapi" >/dev/null || status=1
-  docker network rm "$network" >/dev/null 2>&1 || status=1
   if ((status != 0)); then
     [[ -z $waf ]] || docker logs "$waf" >&2 || true
     [[ -z $origin ]] || docker logs "$origin" >&2 || true
     [[ -z $lapi ]] || docker logs "$lapi" >&2 || true
   fi
+  [[ -z $waf ]] || docker rm -f "$waf" >/dev/null || status=1
+  [[ -z $origin ]] || docker rm -f "$origin" >/dev/null || status=1
+  [[ -z $lapi ]] || docker rm -f "$lapi" >/dev/null || status=1
+  docker network rm "$network" >/dev/null 2>&1 || status=1
   rm -rf -- "$work"
   exit "$status"
 }
