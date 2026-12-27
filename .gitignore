@@ -3,6 +3,9 @@
 *.env
 !/.env.example
 
+# --- Private deployment values and route configuration ---
+/deployment/
+
 # --- TLS material: certs, keys, ACME account/challenge data ---
 certs/
 acme/

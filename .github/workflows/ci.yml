@@ -27,6 +27,17 @@ jobs:
           cache: false
       - name: Check Go formatting
         run: test -z "$(gofmt -l docker/waf/runtime/*.go)"
+      - name: Run guest provisioning regression tests
+        run: python3 -m unittest discover -s tests/vm -v
+      - name: Run certificate deployment regression tests
+        run: python3 -m unittest discover -s tests/certificates -v
+      - name: Validate the rootless Compose deployment template
+        run: bash tests/config/validate-compose.sh
+      - name: Check provisioning and certificate scripts
+        run: |
+          for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh; do
+            bash -n "$script"
+          done
       - name: Run runtime unit tests
         working-directory: docker/waf/runtime
         run: GO111MODULE=off go test -v main.go metrics.go status.go nginx.go drop_bridge.go main_test.go
@@ -157,3 +168,7 @@ jobs:
         env:
           WAF_TEST_IMAGE: openappsec-rootless-waf:ci
         run: bash tests/e2e/run.sh
+      - name: Verify the shipped multi-host NGINX examples
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci
+        run: bash tests/config/validate-nginx-examples.sh

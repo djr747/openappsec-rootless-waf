@@ -7,7 +7,7 @@
 #
 # This policy blocks the default web-attack practice and returns a bare 403.
 # Tunneled-route client attribution is handled at the NGINX layer (real_ip /
-# source-identifiers); see docker/waf/conf.d/default.conf.
+# source-identifiers); see examples/nginx/conf.d/ for generic multi-route profiles.
 # =============================================================================
 
 policies:

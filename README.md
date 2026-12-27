@@ -1,92 +1,72 @@
 # openappsec-rootless-waf
 
-A rootless, containerized web-application-firewall (WAF) reverse-proxy stack built on
-[open-appsec](https://www.openappsec.io/)'s machine-learning engine, NGINX, CrowdSec, and
-automated certificate management. It protects a self-hosted web service exposed through a
-reverse proxy with **no root processes at runtime**.
+A project-owned, rootless Docker WAF image combining the real open-appsec engine and NGINX attachment. One image can proxy multiple independently configured applications; route changes are NGINX configuration changes, not image rebuilds. CrowdSec is retired from this project and is not deployed or required.
 
-## What's inside
+The selected KVM reference guest is Debian 13 with a hardened cloud-init baseline. This is a reproducible target, not a claim that Debian is universally the most secure operating system. The guest build and its security-state validation are documented in [VM build and deployment](docs/virtual-machine.md).
 
-| Component | Role |
-|---|---|
-| **open-appsec WAF** | Custom shell-free image with the real open-appsec engine, NGINX, and attachment. The custom image is exercised by the rootless end-to-end workflow. |
-| **Rootless runtime** | The WAF image declares UID/GID 65532. The end-to-end test verifies observed process UIDs under a rootless Docker daemon. |
-| **NGINX reverse proxy** | Built into the WAF image. Production listener, TLS, and streaming configuration still need deployment validation. |
-| **CrowdSec** | Planned deployment component; not yet implemented or tested in this repository. |
-| **Automated TLS** | DNS-01 and HTTP-01 certificate renewal are not yet implemented here. |
-| **Read-only status UI** | Separate minimal image showing inspection prerequisites, NGINX and handler process state, and the native prevent counter when available. It does not edit policy or proxy configuration. |
+## What is implemented
 
-The maintained WAF image is built in this repository from a pinned Docker Hardened Alpine
-builder, a pinned open-appsec source image, and an NGINX build with the matching attachment.
-The runtime image is shell-free and starts as UID/GID 65532. The status dashboard is a separate
-read-only image and is not part of the WAF runtime.
+- A maintained shell-free WAF image on a pinned hardened, musl-compatible base. The image starts as UID/GID 65532. CI checks the exact built image under a rootless Docker daemon, with no host IPC or privileged mode.
+- Credential-free end-to-end policy enforcement using the real open-appsec processes and attachment, with only the external Fog endpoint mocked. CI checks the Prevent event, 403, origin absence, allowed traffic, and the private deny metric.
+- Two generic, independently configured NGINX routes: one tunnel-facing and one direct-facing, with separate upstreams. Examples include WebSocket forwarding, keepalive, request-size and rate/connection limits, TLS configuration, safe HTTP handling, and a long-lived unbuffered event route. CI runs `nginx -t` against the exact custom image.
+- A KVM/libvirt guest build script and Debian 13 cloud-init hardening configuration, plus a rootless Compose deployment template.
+- Certbot HTTP-01 and RFC 2136 DNS-01 reference flows, a user-level renewal timer, and a validate-before-reload certificate deployment hook. Hook behavior has regression tests; no real ACME provider issuance or renewal is claimed.
+- Separate CI and security workflows for runtime, image, UI, CodeQL, Snyk Code, Snyk Container, SBOM, and fix-aware container CVE gate behavior.
 
-CI and security scanning are configured as separate workflows; see
-[CI and security scanning](docs/ci-security.md). The workflows build, test, and scan the image,
-but do not publish a production image or provision a VM. The repository does not yet contain a
-validated VM build or production deployment example. See
-[Virtual machine and image deployment status](docs/virtual-machine.md).
+The complete requirements and their current acceptance evidence are in [docs/requirements.md](docs/requirements.md). Items that still need live VM, ACME, route-level or backup/restore verification are explicitly marked not accepted there.
 
-## Architecture
+## Build and verify locally
 
-```
-client
-  │  HTTPS
-  ▼
-reverse proxy / tunnel ingress
-  │  (real client IP forwarded, e.g. CF-Connecting-IP from a tunnel)
-  ▼
-DMZ host (rootless)
-  ├─ open-appsec unified container (NGINX + attachment + agent)  ─ ML WAF
-  │    └─ CrowdSec bouncer  ─ IP bans -> 403
-  ├─ CrowdSec  ─ IP reputation + behavior
-  ├─ cert renewer (acme.sh/certbot)  ─ unprivileged user-service
-  └─ proxy_pass ──► your backend application
-```
-
-The open-appsec attachment inspects **proxied** traffic only. A backend must be reachable via
-`proxy_pass`; a static or `return`-only location is not inspected.
-
-## Build and test
-
-On a Linux host with a rootless Docker daemon, Bash, OpenSSL, `jq`, and Python 3:
+On a Linux host with a rootless Docker daemon, Bash, OpenSSL, `jq`, Python 3, and the project's Docker Hardened Images registry access:
 
 ```bash
 docker build -t openappsec-rootless-waf:dev docker/waf
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/e2e/run.sh
+WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/config/validate-nginx-examples.sh
+python3 -m unittest discover -s tests/vm -v
+python3 -m unittest discover -s tests/certificates -v
+bash tests/config/validate-compose.sh
+for script in scripts/build-kvm-vm.sh scripts/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh; do
+  bash -n "$script"
+done
 docker build -t openappsec-rootless-waf-status:dev docker/status-ui
 STATUS_UI_TEST_IMAGE=openappsec-rootless-waf-status:dev bash tests/ui/run.sh
 ```
 
-The WAF test builds two fresh instances of the project image, uses a separate Fog-only
-fixture, and checks the real handler event, 403 response, origin absence, allowed traffic,
-process UIDs, shell-free runtime, and private metrics listener. Fog and WAF use separate
-private IPC namespaces; sharing a network namespace in this rootless test does not share IPC.
-The status UI test uses a disposable metrics fixture. Neither test fixture is copied into the
-WAF runtime image. GitHub Actions runs both tests against the image artifacts it just built.
+The VM creation step requires an actual KVM/libvirt host and is not run by the generic container test suite. The NGINX config test validates syntax and TLS file loading; it does not replace a route-level test through real backends. See the requirements ledger for these distinctions.
 
-Production deployment wiring for CrowdSec, certificate renewal, isolated KVM networking,
-streaming, managed policy, and behavioral-detection validation remains outstanding. The
-current `compose.yaml` is a deployment sketch, not a verified production stack.
+## Image and deployment flow
 
-## Configuration
+The image build produces the WAF container artifact, not a VM. `scripts/build-kvm-vm.sh` separately creates a Debian 13 KVM guest on an operator-created libvirt network. From that guest, an operator builds the image with the guest's rootless Docker daemon and deploys it with the root-level `compose.yaml` template. The VM script does not modify hypervisor networking or firewall state.
 
-- `config/appsec/local_policy.yaml` — the checked-in policy used by the integration test.
-- `docker/waf/nginx.conf` — the custom image's base NGINX configuration.
+Before deployment, copy the generic NGINX route examples into a private configuration directory, replace the documentation-only hosts, backend aliases, and connector source with operator-approved values, prepare the private `.env` and enrollment-token files, and create the external application and management networks. Never commit private routes, credentials, agent state, DNS credentials, or certificate keys. The private management network is separate from application ingress and carries the metrics endpoint.
 
-Production route configuration and forwarded-client-IP trust are not yet wired into a verified
-Compose deployment. Do not enable forwarded client-IP headers without an explicit trusted-proxy
-source range.
+For the complete guest hardening checks, rootless deployment steps, HTTP-01/DNS-01 issuance, renewal, rollback, and recovery notes, see [docs/virtual-machine.md](docs/virtual-machine.md).
 
-## Security model
+## Architecture
 
-- **Non-root runtime.** The WAF custom image starts as UID/GID 65532; its end-to-end test
-  checks observed WAF processes under the rootless daemon.
-- **Read-only runtime test.** The integration test starts the WAF read-only, drops all
-  capabilities, and mounts policy and NGINX test configuration read-only.
-- **Read-only UI.** The dashboard only reads allowlisted health/metrics signals. Policy and
-  proxy configuration remain outside the UI.
-- **Image scanning.** Snyk Container and source-security workflows are configured. Scheduled image rebuild and promotion are not yet configured.
+```text
+clients / outbound tunnel connector
+               |
+               v
+      rootless NGINX + open-appsec WAF
+          |                 |
+          |                 +--> private management metrics
+          +--> multiple application backends
+
+unprivileged Certbot service --> private certificate directory (read-only in WAF)
+KVM guest (Debian 13 reference) --> rootless Docker service
+```
+
+The diagram describes the repository's target wiring. The examples are sanitized templates and do not identify a real network, hypervisor, DNS zone, or proxied service. NGINX's attachment inspects proxied traffic; each protected application location must use `proxy_pass` to a real backend.
+
+## Security and verification boundaries
+
+- The container is tested as UID/GID 65532 under a rootless host runtime, with a read-only root filesystem, dropped capabilities, and private IPC.
+- The custom image is the image under test; a stock vendor image is not accepted as evidence for custom-image properties.
+- A successful HTTP response, healthy NGINX process, or successful metrics scrape alone does not prove WAF enforcement.
+- The guest's cloud-init rules are a baseline. Operators must validate the actual guest after boot and configure the isolated KVM network at the hypervisor boundary.
+- Public repository examples must stay generic. Do not add personal addresses, hostnames, VLANs, service identities, DNS records, or credentials.
 
 ## License
 

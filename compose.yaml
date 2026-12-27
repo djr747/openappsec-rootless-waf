@@ -1,93 +1,44 @@
-# =============================================================================
-# openappsec-rootless-waf — rootless stack definition (sanitized).
-#
-# Runs under an unprivileged (rootless) container runtime. No process runs as
-# UID 0; no privileged ports; no --ipc=host. Configuration is mounted read-only.
-# Environment values come from .env (see .env.example).
-#
-# NOTE: this is the target stack definition. The waf and status-ui build
-# contexts, the crowdsec config, and the cert renew script are provided in the
-# repo alongside this file.
-# =============================================================================
-
+# Rootless WAF deployment template. Keep operator values and secrets out of Git.
 services:
-  # --- open-appsec unified WAF (NGINX + attachment + agent) -----------------
   waf:
-    build:
-      context: ./docker/waf
-    image: openappsec-rootless-waf:local
+    image: ${WAF_IMAGE:?Set WAF_IMAGE in the private .env file}
     container_name: waf
     restart: unless-stopped
+    user: "65532:65532"
     read_only: true
-    tmpfs:
-      - /tmp
-      - /run
-      - /dev/shm
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      autoPolicyLoad: "true"
+      FOG_ADDRESS: ${WAF_FOG_ADDRESS:?Set the supported open-appsec Fog address}
+      WAF_METRICS_BIND: ${WAF_METRICS_ADDRESS:?Set a private management-network address}:9465
+    env_file:
+      - ${WAF_AGENT_ENV_FILE:?Set the private open-appsec enrollment environment file}
     ports:
-      # High port only. The external 443 is presented by the edge (tunnel /
-      # firewall / port map), never a privileged bind inside the container.
-      - "${WAF_INTERNAL_PORT:-8080}:8080"
-      - "127.0.0.1:${STATUS_UI_PORT:-8081}:8081"
+      - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18080:8080"
+      - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18443:8443"
     volumes:
-      - ./config/appsec/local_policy.yaml:/etc/openappsec/local_policy.yaml:ro
-      - ./docker/waf/conf.d/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - ${CERT_DIR:-./certs}:/etc/letsencrypt:ro
-      - waf-logs:/var/log/openappsec
-    environment:
-      OPENAPPSEC_MODE: ${OPENAPPSEC_MODE:-standalone}
-      OPENAPPSEC_TOKEN: ${OPENAPPSEC_TOKEN:-}
-      APPSEC_POLICY_MODE: ${APPSEC_POLICY_MODE:-prevent-learn}
-      APPSEC_MIN_CONFIDENCE: ${APPSEC_MIN_CONFIDENCE:-medium}
-    networks: [waf-net]
-    depends_on: [crowdsec]
-
-  # --- CrowdSec (IP reputation + behavioral bans) ---------------------------
-  crowdsec:
-    image: crowdsecurity/crowdsec:latest
-    container_name: crowdsec
-    restart: unless-stopped
-    volumes:
-      - ./docker/crowdsec:/etc/crowdsec:ro
-      - crowdsec-data:/var/lib/crowdsec/data
-      - waf-logs:/var/log/openappsec:ro
-    environment:
-      COLLECTIONS: "crowdsecurity/linux"
-      BOUNCER_TYPE: "nginx"
-    networks: [waf-net]
-
-  # --- Certificate renewal (unprivileged user-service) ----------------------
-  cert-renewer:
-    image: neilpang/acme.sh:latest
-    container_name: cert-renewer
-    restart: unless-stopped
-    volumes:
-      - ${CERT_DIR:-./certs}:/acme.sh
-      - ./docker/certbot/renew.sh:/renew.sh:ro
-    environment:
-      ACME_EMAIL: ${ACME_EMAIL}
-      ACME_CHALLENGE: ${ACME_CHALLENGE:-dns-01}
-      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME}
-      REAL_IP_TRUSTED_SOURCES: ${REAL_IP_TRUSTED_SOURCES}
-    networks: [waf-net]
-
-  # --- Read-only status UI ---------------------------------------------------
-  status-ui:
-    build:
-      context: ./docker/status-ui
-    image: openappsec-rootless-waf-status:local
-    container_name: status-ui
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    network_mode: "service:waf"
-    environment:
-      WAF_METRICS_URL: http://127.0.0.1:9465/metrics
-    depends_on: [waf]
+      - ./deployment/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./config/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
+      - ${WAF_CERT_ROOT:?Set the private certificate root}:/etc/waf/certs:ro
+      - ${WAF_ACME_WEBROOT:?Set the HTTP-01 webroot}:/var/lib/acme-webroot:ro
+      - ${WAF_STATE_ROOT:?Set the persistent state root}/data:/etc/cp/data:rw
+      - ${WAF_STATE_ROOT:?Set the persistent state root}/logs:/var/log/nano_agent:rw
+    tmpfs:
+      - /etc/cp/conf:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+      - /tmp:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+      - /tmp/waf-run:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+    networks:
+      applications:
+      management:
+        ipv4_address: ${WAF_METRICS_ADDRESS:?Set a private management-network address}
 
 networks:
-  waf-net:
-
-volumes:
-  waf-logs:
-  crowdsec-data:
+  applications:
+    name: ${WAF_APPLICATION_NETWORK:?Set the pre-created rootless application network}
+    external: true
+  management:
+    name: ${WAF_MANAGEMENT_NETWORK:?Set the pre-created private management network}
+    external: true

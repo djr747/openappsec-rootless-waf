@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+scratch_root=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}
+mkdir -p "$scratch_root"
+test_dir=$(mktemp -d "$scratch_root/waf-compose-test.XXXXXX")
+trap 'rm -rf "$test_dir"' EXIT
+: > "$test_dir/agent.env"
+chmod 0600 "$test_dir/agent.env"
+
+cd "$repo_root"
+config=$(WAF_IMAGE=openappsec-rootless-waf:test \
+  WAF_FOG_ADDRESS=https://fog.example.test \
+  WAF_BIND_ADDRESS=192.0.2.20 \
+  WAF_METRICS_ADDRESS=198.51.100.20 \
+  WAF_APPLICATION_NETWORK=waf-app-test \
+  WAF_MANAGEMENT_NETWORK=waf-management-test \
+  WAF_CERT_ROOT="$test_dir/certs" \
+  WAF_ACME_WEBROOT="$test_dir/webroot" \
+  WAF_STATE_ROOT="$test_dir/state" \
+  WAF_AGENT_ENV_FILE="$test_dir/agent.env" \
+  docker compose -f compose.yaml config --format json)
+
+python3 -c '
+import json, sys
+compose = json.load(sys.stdin)
+waf = compose["services"]["waf"]
+assert waf["image"] == "openappsec-rootless-waf:test"
+assert waf["user"] == "65532:65532"
+assert waf["read_only"] is True
+assert "ALL" in waf["cap_drop"]
+assert "no-new-privileges:true" in waf["security_opt"]
+assert waf.get("privileged", False) is False
+assert waf.get("ipc") != "host"
+assert waf["networks"]["management"]["ipv4_address"] == "198.51.100.20"
+assert {port["published"] for port in waf["ports"]} == {"18080", "18443"}
+mounts = {volume["target"]: volume for volume in waf["volumes"]}
+for target in ("/etc/nginx/conf.d", "/ext/appsec/local_policy.yaml", "/etc/waf/certs", "/var/lib/acme-webroot"):
+    assert mounts[target]["read_only"] is True, target
+assert compose["networks"]["applications"]["external"] is True
+assert compose["networks"]["management"]["external"] is True
+print("Compose deployment security and network invariants passed")
+' <<< "$config"

@@ -35,7 +35,7 @@ COPY --from=nginx-build /output/ /
 COPY --from=compat /libwafexec.so /opt/waf/libwafexec.so
 COPY --from=launcher /waf-runtime /usr/local/bin/waf-runtime
 COPY nginx.conf /etc/nginx/nginx.conf
-RUN mkdir -p /etc/nginx/conf.d /etc/cp/conf /etc/cp/data /var/log/nano_agent /tmp/waf-run && \
+RUN mkdir -p /etc/nginx/conf.d /etc/cp/conf /etc/cp/data /var/log/nano_agent /tmp/waf-run /etc/waf/certs /var/lib/acme-webroot && \
     chown -R 65532:65532 /etc/cp /var/log/nano_agent /tmp/waf-run && \
     mkdir -p /tmp/waf-build && cp /bin/busybox /tmp/waf-build/busybox && \
     /tmp/waf-build/busybox find /bin /sbin /usr/bin /usr/sbin -type l | \
