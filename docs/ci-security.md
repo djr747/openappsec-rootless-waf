@@ -20,7 +20,7 @@ The WAF image build uses the read-only Docker Hardened Images credentials. It do
 
 - CodeQL analysis of Go and C/C++ source. The C/C++ job downloads the pinned attachment revision from the WAF Dockerfile and applies the same patch used by the image build before analysis.
 - Snyk Code SAST of repository code and the patched pinned attachment source. This job runs `snyk code test` only; it does not run `snyk test` and therefore does not consume Snyk Open Source dependency-scan quota.
-- Snyk Container scanning of the built custom WAF image, with SPDX and CycloneDX SBOM generation. Reports and SBOMs are uploaded before the final gate step.
+- Snyk Container scanning of the built custom WAF image, with SPDX and CycloneDX SBOM generation from the exact image archive exported by the rootless Docker daemon. Reports and SBOMs are uploaded before the final gate step.
 
 The container gate fails on a missing, empty, malformed, or unsuccessful Snyk report and on any fixable HIGH or CRITICAL finding. Unfixable HIGH and CRITICAL findings remain visible in the report and job summary; they are not hidden or baselined. Medium and low findings are reported but do not block promotion.
 

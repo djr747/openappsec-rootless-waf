@@ -164,18 +164,22 @@ jobs:
           registry: dhi.io
           username: ${{ secrets.DOCKER_HUB_RO_USER }}
           password: ${{ secrets.DOCKER_HUB_RO_PAT }}
-      - name: Build the exact hardened WAF image for scanning
-        run: docker build --tag "openappsec-rootless-waf:${GITHUB_SHA}" docker/waf
+      - name: Build and export the exact hardened WAF image for scanning
+        env:
+          IMAGE: openappsec-rootless-waf:${{ github.sha }}
+        run: |
+          docker build --tag "$IMAGE" docker/waf
+          docker save --output "$RUNNER_TEMP/waf-image.tar" "$IMAGE"
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: openappsec-rootless-waf:${{ github.sha }}
+          image: docker-archive:${{ runner.temp }}/waf-image.tar
           format: spdx-json
           output-file: sbom.spdx.json
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: openappsec-rootless-waf:${{ github.sha }}
+          image: docker-archive:${{ runner.temp }}/waf-image.tar
           format: cyclonedx-json
           output-file: sbom.cyclonedx.json
       - name: Upload SBOM artifacts
