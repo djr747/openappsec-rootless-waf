@@ -7,7 +7,12 @@ runtime='dhi.io/alpine-base:3.24'
 inputs="$repo/config/image-build.env"
 grep -Fqx 'ARG DHI_RUNTIME' "$dockerfile"
 grep -Fqx 'FROM ${DHI_RUNTIME} AS runtime' "$dockerfile"
-grep -Fqx 'RUN rm -f /bin/busybox /bin/sh /bin/ash /usr/bin/sh /usr/bin/ash' "$dockerfile"
+grep -Fq 'ARG NGX_LUA_MODULE_VERSION' "$dockerfile"
+grep -Fq 'ARG NGX_DEVEL_KIT_VERSION' "$dockerfile"
+grep -Fq -- '--add-module=/build/ngx_devel_kit --add-module=/build/lua-nginx-module' "$repo/scripts/image/build-nginx.sh"
+grep -Fq 'lua5.1-cjson' "$dockerfile"
+grep -Fq 'crowdsec_nginx.conf' "$repo/scripts/image/install-crowdsec.sh"
+grep -Fq 'RUN rm -f /bin/busybox /bin/sh /bin/ash /usr/bin/sh /usr/bin/ash' "$dockerfile"
 grep -Fxq "DHI_RUNTIME=$runtime" "$inputs"
 if grep -Eq '^(DHI_BUILD|DHI_RUNTIME|GO_BUILD)=.*@sha256:' "$inputs"; then
     printf 'DHI and Go references must remain mutable so routine builds receive base fixes\n' >&2
@@ -22,7 +27,7 @@ if grep -Fqx 'FROM scratch AS runtime' "$dockerfile"; then
     printf 'runtime stage must use the DHI runtime base, not scratch\n' >&2
     exit 1
 fi
-for path in /etc/cp /etc/nginx /usr/sbin/nginx /usr/local/bin/waf-runtime; do
+for path in /etc/cp /etc/nginx /etc/crowdsec /usr/local/lua /usr/sbin/nginx /usr/local/bin/waf-runtime; do
     grep -Fq -- "--from=rootfs $path $path" "$dockerfile" || {
         printf 'runtime stage does not copy required artifact path: %s\n' "$path" >&2
         exit 1

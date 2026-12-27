@@ -1,26 +1,35 @@
 #!/bin/sh
-# Build stage only: use one configured nginx source tree for nginx and the module.
+# Build NGINX, its open-appsec attachment, and CrowdSec's Lua module together.
 set -eu
 version=$1
 checksum=$2
 revision=$3
+lua_module_version=$4
+devel_kit_version=$5
 jobs=${BUILD_JOBS:-4}
-mkdir -p /build/nginx-src /build/attachment-src /output/etc/nginx /output/usr/sbin /output/usr/lib/nginx/modules /output/opt/waf/nginx-lib
+mkdir -p /build/nginx-src /build/attachment-src /build/lua-nginx-module /build/ngx_devel_kit \
+    /output/etc/nginx /output/usr/sbin /output/usr/lib/nginx/modules /output/opt/waf/nginx-lib
 curl -fsSLo /build/nginx.tar.gz "https://nginx.org/download/nginx-$version.tar.gz"
 printf '%s  /build/nginx.tar.gz\n' "$checksum" | sha256sum -c -
 tar -xzf /build/nginx.tar.gz -C /build/nginx-src --strip-components=1
 curl -fsSLo /build/attachment.tar.gz "https://codeload.github.com/openappsec/attachment/tar.gz/$revision"
 tar -xzf /build/attachment.tar.gz -C /build/attachment-src --strip-components=1
+curl -fsSLo /build/lua-nginx-module.tar.gz "https://codeload.github.com/openresty/lua-nginx-module/tar.gz/refs/tags/$lua_module_version"
+tar -xzf /build/lua-nginx-module.tar.gz -C /build/lua-nginx-module --strip-components=1
+curl -fsSLo /build/ngx-devel-kit.tar.gz "https://codeload.github.com/vision5/ngx_devel_kit/tar.gz/refs/tags/$devel_kit_version"
+tar -xzf /build/ngx-devel-kit.tar.gz -C /build/ngx_devel_kit --strip-components=1
 patch -d /build/attachment-src -p1 < /attachment-drop-counter.patch
 cd /build/nginx-src
-./configure --prefix=/etc/nginx --sbin-path=/usr/sbin/nginx \
+LUAJIT_LIB=/usr/lib LUAJIT_INC=/usr/include/luajit-2.1 ./configure \
+    --prefix=/etc/nginx --sbin-path=/usr/sbin/nginx \
     --conf-path=/etc/nginx/nginx.conf --modules-path=/usr/lib/nginx/modules \
     --pid-path=/tmp/nginx.pid --error-log-path=/dev/stderr --http-log-path=/dev/stdout \
     --http-client-body-temp-path=/tmp/nginx-client --http-proxy-temp-path=/tmp/nginx-proxy \
     --http-fastcgi-temp-path=/tmp/nginx-fastcgi --http-uwsgi-temp-path=/tmp/nginx-uwsgi \
     --http-scgi-temp-path=/tmp/nginx-scgi --with-compat --with-threads \
     --with-http_ssl_module --with-http_v2_module --with-http_realip_module \
-    --with-http_stub_status_module
+    --with-http_stub_status_module \
+    --add-module=/build/ngx_devel_kit --add-module=/build/lua-nginx-module
 make -j"$jobs"
 awk '/^ALL_INCS =/{inside=1; sub(/^ALL_INCS =/, "")} inside {for (i=1; i<=NF; i++) if ($i == "-I") print $(i+1); if ($0 !~ /\\$/) exit}' \
     objs/Makefile > include_paths.mk

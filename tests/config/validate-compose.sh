@@ -8,6 +8,8 @@ test_dir=$(mktemp -d "$scratch_root/waf-compose-test.XXXXXX")
 trap 'rm -rf "$test_dir"' EXIT
 : > "$test_dir/agent.env"
 chmod 0600 "$test_dir/agent.env"
+: > "$test_dir/crowdsec-nginx-bouncer.conf"
+chmod 0600 "$test_dir/crowdsec-nginx-bouncer.conf"
 
 cd "$repo_root"
 config=$(WAF_IMAGE=openappsec-rootless-waf:test \
@@ -20,6 +22,7 @@ config=$(WAF_IMAGE=openappsec-rootless-waf:test \
   WAF_ACME_WEBROOT="$test_dir/webroot" \
   WAF_STATE_ROOT="$test_dir/state" \
   WAF_AGENT_ENV_FILE="$test_dir/agent.env" \
+  WAF_CROWDSEC_CONFIG_PATH="$test_dir/crowdsec-nginx-bouncer.conf" \
   docker compose --project-directory "$repo_root" \
     -f "$repo_root/examples/deployment/compose.yaml" config --format json)
 
@@ -37,8 +40,9 @@ assert waf.get("ipc") != "host"
 assert waf["networks"]["management"]["ipv4_address"] == "198.51.100.20"
 assert {port["published"] for port in waf["ports"]} == {"18080", "18443"}
 mounts = {volume["target"]: volume for volume in waf["volumes"]}
-for target in ("/etc/nginx/conf.d", "/ext/appsec/local_policy.yaml", "/etc/waf/certs", "/var/lib/acme-webroot"):
+for target in ("/etc/nginx/conf.d", "/ext/appsec/local_policy.yaml", "/etc/waf/certs", "/var/lib/acme-webroot", "/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf"):
     assert mounts[target]["read_only"] is True, target
+assert mounts["/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf"]["source"].endswith("/crowdsec-nginx-bouncer.conf")
 assert compose["networks"]["applications"]["external"] is True
 assert compose["networks"]["management"]["external"] is True
 print("Compose deployment security and network invariants passed")

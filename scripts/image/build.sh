@@ -37,6 +37,10 @@ if [[ $target == waf ]]; then
         --build-arg "OPENAPPSEC_SOURCE=$OPENAPPSEC_SOURCE"
         --build-arg "DHI_BUILD=$DHI_BUILD"
         --build-arg "DHI_RUNTIME=$DHI_RUNTIME"
+        --build-arg "CROWDSEC_BOUNCER_VERSION=$CROWDSEC_BOUNCER_VERSION"
+        --build-arg "CROWDSEC_LUA_VERSION=$CROWDSEC_LUA_VERSION"
+        --build-arg "NGX_LUA_MODULE_VERSION=$NGX_LUA_MODULE_VERSION"
+        --build-arg "NGX_DEVEL_KIT_VERSION=$NGX_DEVEL_KIT_VERSION"
     )
 fi
 

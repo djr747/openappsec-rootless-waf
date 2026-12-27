@@ -1,6 +1,6 @@
 # openappsec-rootless-waf
 
-A project-owned, rootless Docker WAF image combining the real open-appsec engine and NGINX attachment. One image can proxy multiple independently configured applications; route changes are NGINX configuration changes, not image rebuilds. CrowdSec proxy-layer IP reputation is part of the required design; its bouncer integration and acceptance test are not yet complete.
+A project-owned, rootless Docker WAF image combining the real open-appsec engine and NGINX attachment. One image can proxy multiple independently configured applications; route changes are NGINX configuration changes, not image rebuilds. CrowdSec's real NGINX Lua bouncer is included and configured separately against an operator-managed Local API; see [CrowdSec deployment](docs/crowdsec.md).
 
 The selected KVM reference guest is Debian 13 with a hardened cloud-init baseline. This is a reproducible target, not a claim that Debian is universally the most secure operating system. The guest build and its security-state validation are documented in [VM build and deployment](docs/virtual-machine.md).
 
@@ -26,7 +26,8 @@ WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/config/validate-nginx-exam
 python3 -m unittest discover -s tests/vm -v
 python3 -m unittest discover -s tests/certificates -v
 bash tests/config/validate-compose.sh
-for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh; do
+WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/crowdsec/run.sh
+for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/image/install-crowdsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh tests/crowdsec/run.sh; do
   bash -n "$script"
 done
 bash scripts/image/build.sh status-ui openappsec-rootless-waf-status:dev

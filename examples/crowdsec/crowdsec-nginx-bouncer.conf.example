@@ -1,0 +1,15 @@
+# Copy this file outside the repository, set real operator values, and mount it read-only.
+# Do not commit a real API key. Ask the CrowdSec LAPI administrator for a bouncer key.
+ENABLED=true
+API_URL=http://crowdsec-lapi.example.test:8080
+API_KEY=REPLACE_WITH_OPERATOR_ISSUED_BOUNCER_KEY
+USE_TLS_AUTH=false
+CACHE_EXPIRATION=1
+BOUNCING_ON_TYPE=all
+FALLBACK_REMEDIATION=ban
+RET_CODE=403
+REQUEST_TIMEOUT=3000
+UPDATE_FREQUENCY=10
+ENABLE_INTERNAL=false
+MODE=stream
+SSL_VERIFY=true

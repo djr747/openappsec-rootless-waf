@@ -35,7 +35,7 @@ jobs:
         run: bash tests/config/validate-compose.sh
       - name: Check provisioning and certificate scripts
         run: |
-          for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh; do
+          for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/image/install-crowdsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh tests/crowdsec/run.sh; do
             bash -n "$script"
           done
       - name: Validate hardened runtime base and artifact stages
@@ -174,3 +174,7 @@ jobs:
         env:
           WAF_TEST_IMAGE: openappsec-rootless-waf:ci
         run: bash tests/config/validate-nginx-examples.sh
+      - name: Verify CrowdSec decisions in the real NGINX bouncer
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci
+        run: bash tests/crowdsec/run.sh

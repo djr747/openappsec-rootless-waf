@@ -169,7 +169,7 @@ The local open-appsec policy example is [`../examples/appsec/local_policy.yaml`]
 
 The route templates are under [`../examples/nginx/conf.d`](../examples/nginx/conf.d/). They contain two hosts and independent upstreams; they demonstrate tunnel-source-only forwarded-IP trust, direct-route source attribution, WebSocket upgrade headers, upstream keepalive, request-size and connection/rate limits, TLS settings, safe HTTP redirection, and a distinct unbuffered long-lived event route. The test at `../tests/config/validate-nginx-examples.sh` runs `nginx -t` inside the exact custom image with temporary test certificates. This is syntax validation, not route-level end-to-end acceptance: deployment-specific connector attribution and real backend streaming still need an E2E gate.
 
-Before production use, note that the required CrowdSec proxy-layer bouncer is not yet present in this build; do not treat this image as enforcing CrowdSec decisions. See the explicit outstanding acceptance item in [`requirements.md`](requirements.md).
+The image includes the CrowdSec NGINX Lua bouncer. Configure it with a private, read-only file that points to the operator-managed Local API; the image does not host CrowdSec detection or LAPI services. See the preparation and test procedure in [`crowdsec.md`](crowdsec.md). The bouncer and a rootless exact-image test are now in the repository; the hosted result for this revision and production LAPI connectivity remain unverified.
 
 ## Acceptance status
 

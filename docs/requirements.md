@@ -123,8 +123,9 @@ being proxied. Examples use values such as `app-one.example.test` and
   a request reaches an application. It must preserve trusted tunnel-client
   attribution and never trust forwarded headers on direct routes. Bouncer
   credentials must stay outside the image and source control. Do not move
-  decisions into a host firewall or router. The bouncer implementation, real
-  LAPI fixture, and deny/allow acceptance test are currently outstanding.
+  decisions into a host firewall or router. The real NGINX bouncer, external
+  LAPI fixture, Compose secret mount, and rootless exact-image acceptance test
+  are implemented; hosted E2E evidence is pending for this revision.
 - Preserve real-client attribution for declared tunnel routes and do not trust
   forwarded headers on direct routes.
 
@@ -184,7 +185,7 @@ not on intended future work.
 | Guest OS selection and KVM provisioning | Threat-model rationale, reproducible guest build, and security-state checks | Debian 13 is selected as a reproducible reference baseline; cloud-init/KVM build artifacts and unit tests exist, but no guest boot/hardening run has been verified |
 | KVM DMZ network attachment | Hypervisor-neutral guidance and verified guest attachment | The script requires an existing operator-selected libvirt network and does not modify it; live network attachment is not verified |
 | Certificate issuance/renewal | DNS-01 and HTTP-01 renewal tests plus validate-before-reload behavior | HTTP-01 and RFC2136 DNS-01 paths are documented; deployment-hook rollback tests pass, but no ACME issuance or renewal has been run with a real provider |
-| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Required; not implemented or accepted. Do not describe CrowdSec as retired. |
+| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Bouncer and external-only LAPI fixture are implemented; local image build and config checks pass. Exact-image rootless enforcement test is wired into CI; hosted result for this SHA is pending. Production LAPI connectivity and operator-specific trust settings remain deployment validation. |
 | Tunnel route declaration and real-IP trust | Config-defined route class and positive/negative trust tests | Tunnel and direct route examples declare separate trust rules; positive/negative source-attribution E2E remains missing |
 | Recovery, update, backup, rollback | Documented and exercised VM lifecycle procedures | Update and recovery guidance is documented; encrypted backup/restore and live rollback drills remain unaccepted |
 | Security workflows and fix-aware Snyk gate | Exact-image reports, SBOMs, source analysis, gate behavior tests | Configured and CI-verified; see [CI and security scanning](ci-security.md) |
