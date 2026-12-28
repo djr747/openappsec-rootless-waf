@@ -75,7 +75,7 @@ jobs:
       - name: Build Go runtime for CodeQL
         if: matrix.language == 'go'
         working-directory: docker/waf/runtime
-        run: GO111MODULE=off go test main.go metrics.go status.go nginx.go drop_bridge.go main_test.go
+        run: GO111MODULE=off go test main.go metrics.go status.go nginx.go drop_bridge.go acme.go main_test.go acme_test.go
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
