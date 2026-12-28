@@ -1,0 +1,74 @@
+version: 2
+
+# ---------------------------------------------------------------------------
+# DHI private registry (dhi.io). Dependabot authenticates to it with these
+# credentials. IMPORTANT: Dependabot reads secrets from the *Dependabot* secret
+# store, not Actions secrets — so DOCKER_HUB_RO_USER / DOCKER_HUB_RO_PAT must
+# exist as Dependabot secrets in the repo settings, in addition to the Actions
+# secrets the build/scan workflows use. Same values in both stores.
+#
+# Image references are held in config/image-build.env and passed by the single
+# scripts/image/build.sh entry point. DHI and Go use mutable, versioned tags;
+# regular and scheduled builds always use --pull. OPENAPPSEC_SOURCE remains
+# digest-addressed in that external input file.
+# ---------------------------------------------------------------------------
+registries:
+  dhi:
+    type: docker-registry
+    url: https://dhi.io
+    username: ${{ secrets.DOCKER_HUB_RO_USER }}
+    password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+
+updates:
+  # Container base images (daily) - target main. `registries: "*"` makes
+  # Dependabot check the private dhi.io registry (above) in addition to public
+  # registries, so the DHI base tag is bumped alongside public-image updates.
+  - package-ecosystem: "docker"
+    directory: "/"
+    registries: "*"
+    target-branch: "main"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "docker"
+
+  # GitHub Actions (weekly) - target main.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "09:00"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "ci"
+
+  # GitHub Actions (weekly) - also target develop so the development branch
+  # receives action bumps for testing before they reach main.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "09:00"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "ci"

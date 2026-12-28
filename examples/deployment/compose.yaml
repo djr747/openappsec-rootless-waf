@@ -1,0 +1,59 @@
+# Rootless WAF deployment template. Keep operator values and secrets out of Git.
+services:
+  waf:
+    image: ${WAF_IMAGE:?Set WAF_IMAGE in the private .env file}
+    container_name: waf
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      autoPolicyLoad: "true"
+      FOG_ADDRESS: ${WAF_FOG_ADDRESS:?Set the supported open-appsec Fog address}
+      WAF_METRICS_BIND: ${WAF_METRICS_ADDRESS:?Set a private management-network address}:9465
+      WAF_ACME_CONFIG: /etc/waf/acme/certificates.json
+      WAF_ACME_REQUIRED: "true"
+    secrets:
+      - openappsec_agent_token
+    ports:
+      - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18080:8080"
+      - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18443:8443"
+    volumes:
+      - ./examples/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./examples/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
+      # The manifest is desired state only; the image manages issuance and renewal.
+      - ${WAF_ACME_CONFIG_PATH:?Set the private declarative ACME manifest}:/etc/waf/acme/certificates.json:ro
+      - ${WAF_CROWDSEC_CONFIG_PATH:?Set the private CrowdSec bouncer configuration}:/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf:ro
+      # Docker manages persistent ACME account/key state and ephemeral HTTP-01 files.
+      - waf_acme_state:/var/lib/waf/acme:rw
+      - waf_acme_webroot:/var/lib/acme-webroot:rw
+      - ${WAF_STATE_ROOT:?Set the persistent state root}/data:/etc/cp/data:rw
+      - ${WAF_STATE_ROOT:?Set the persistent state root}/logs:/var/log/nano_agent:rw
+    tmpfs:
+      - /etc/cp/conf:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+      - /etc/waf/certs:uid=65532,gid=65532,mode=0700,nosuid,nodev,noexec
+      - /tmp:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+      - /tmp/waf-run:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
+    networks:
+      applications:
+      management:
+        ipv4_address: ${WAF_METRICS_ADDRESS:?Set a private management-network address}
+
+secrets:
+  openappsec_agent_token:
+    file: ${WAF_AGENT_TOKEN_FILE:?Set the protected open-appsec token file}
+
+volumes:
+  waf_acme_state:
+  waf_acme_webroot:
+
+networks:
+  applications:
+    name: ${WAF_APPLICATION_NETWORK:?Set the pre-created rootless application network}
+    external: true
+  management:
+    name: ${WAF_MANAGEMENT_NETWORK:?Set the pre-created private management network}
+    external: true

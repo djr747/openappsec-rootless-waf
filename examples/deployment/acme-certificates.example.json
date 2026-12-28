@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "email": "ops@example.test",
+  "server": "letsencrypt",
+  "acceptTermsOfService": true,
+  "renewInterval": "12h",
+  "certificates": [
+    {
+      "name": "app-one",
+      "domains": ["app-one.example.test"],
+      "keyType": "EC384",
+      "challenge": {
+        "type": "http-01",
+        "webroot": "/var/lib/acme-webroot"
+      }
+    },
+    {
+      "name": "app-two",
+      "domains": ["app-two.example.test"],
+      "keyType": "EC384",
+      "challenge": {
+        "type": "http-01",
+        "webroot": "/var/lib/acme-webroot"
+      }
+    }
+  ]
+}

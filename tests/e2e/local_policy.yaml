@@ -1,0 +1,38 @@
+# v1beta1 local policy; the origin serves both paths unconditionally.
+policies:
+  default:
+    mode: prevent-learn
+    practices: [ci-web]
+    triggers: [ci-log]
+    exceptions: [ci-deny]
+    custom-response: ci-response
+  specific-rules: []
+
+practices:
+  - name: ci-web
+    web-attacks:
+      override-mode: prevent-learn
+      minimum-confidence: high
+
+exceptions:
+  - name: ci-deny
+    action: drop
+    url: [/ci-denied-path]
+
+log-triggers:
+  - name: ci-log
+    appsec-logging:
+      all-web-requests: true
+      detect-events: true
+      prevent-events: true
+    extended-logging:
+      url-path: true
+    log-destination:
+      cloud: false
+      stdout:
+        format: json
+
+custom-responses:
+  - name: ci-response
+    mode: response-code-only
+    http-response-code: 403

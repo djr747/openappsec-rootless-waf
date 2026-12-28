@@ -1,0 +1,257 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  container-gate-tests:
+    name: Snyk container gate unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Snyk container gate regression tests
+        run: python3 -m unittest discover -s tests/security -v
+
+  codeql:
+    name: CodeQL ${{ matrix.language }} analysis
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: cpp
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch and patch the pinned attachment source for analysis
+        if: matrix.language == 'cpp'
+        run: |
+          set -a
+          . config/image-build.env
+          set +a
+          revision=$ATTACHMENT_REVISION
+          test -n "$revision"
+          source_repo="$RUNNER_TEMP/attachment-source-repo"
+          mkdir -p security-sources/attachment
+          git clone --quiet --filter=blob:none --no-checkout \
+            https://github.com/openappsec/attachment.git "$source_repo"
+          git -C "$source_repo" switch --quiet --detach "$revision"
+          git -C "$source_repo" archive "$revision" | tar -x -C security-sources/attachment
+          rm -rf -- "$source_repo"
+          patch --batch --forward --fuzz=0 \
+            -d security-sources/attachment -p1 < docker/waf/attachment-drop-counter.patch
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.language == 'go'
+        with:
+          go-version: '1.26'
+          cache: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended,security-and-quality
+      - name: Build Go runtime for CodeQL
+        if: matrix.language == 'go'
+        working-directory: docker/waf/runtime
+        run: GO111MODULE=off go test main.go metrics.go status.go nginx.go drop_bridge.go acme.go main_test.go acme_test.go
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+
+  snyk-code-sast:
+    name: Snyk Code SAST
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require Snyk credentials
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: test -n "$SNYK_TOKEN" || { echo 'SNYK_TOKEN repository secret is required for Snyk Code SAST.' >&2; exit 1; }
+      - name: Fetch and patch the pinned attachment source
+        run: |
+          set -a
+          . config/image-build.env
+          set +a
+          revision=$ATTACHMENT_REVISION
+          test -n "$revision"
+          source_repo="$RUNNER_TEMP/attachment-source-repo"
+          mkdir -p "$RUNNER_TEMP/attachment"
+          git clone --quiet --filter=blob:none --no-checkout \
+            https://github.com/openappsec/attachment.git "$source_repo"
+          git -C "$source_repo" switch --quiet --detach "$revision"
+          git -C "$source_repo" archive "$revision" | tar -x -C "$RUNNER_TEMP/attachment"
+          rm -rf -- "$source_repo"
+          patch --batch --forward --fuzz=0 \
+            -d "$RUNNER_TEMP/attachment" -p1 < docker/waf/attachment-drop-counter.patch
+      - uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
+      - name: Scan repository source with Snyk Code
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          # Snyk Code only: do not add `snyk test` here; it is a separate product.
+          # Associate the public repository so the scan is not a private test.
+          snyk code test . --org=djr747 --severity-threshold=high \
+            --remote-repo-url=${{ github.server_url }}/${{ github.repository }} \
+            --sarif-file-output=snyk-code-repository.sarif \
+            --json-file-output=snyk-code-repository.json
+      - name: Scan pinned attachment source with Snyk Code
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        working-directory: ${{ runner.temp }}/attachment
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          # This source comes from the public attachment repository, not this repo.
+          snyk code test . --org=djr747 --severity-threshold=high \
+            --remote-repo-url=https://github.com/openappsec/attachment \
+            --sarif-file-output="$RUNNER_TEMP/snyk-code-attachment.sarif" \
+            --json-file-output="$RUNNER_TEMP/snyk-code-attachment.json"
+      - name: Upload Snyk Code SARIF
+        if: always() && hashFiles('snyk-code-repository.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: snyk-code-repository.sarif
+          category: snyk-code-repository
+      - name: Upload pinned attachment SARIF
+        if: always() && hashFiles(format('{0}/snyk-code-attachment.sarif', runner.temp)) != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/snyk-code-attachment.sarif
+          category: snyk-code-attachment
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: snyk-code-reports
+          path: |
+            snyk-code-repository.json
+            snyk-code-repository.sarif
+            ${{ runner.temp }}/snyk-code-attachment.json
+            ${{ runner.temp }}/snyk-code-attachment.sarif
+          if-no-files-found: warn
+          retention-days: 90
+
+  container-cve-scan:
+    name: Snyk Container CVE scan and SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Connect rootless Docker to the runner's systemd user bus
+        run: |
+          uid=$(id -u)
+          bus="/run/user/$uid/bus"
+          if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
+          test -S "$bus"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+          systemctl --user show --property=ControlGroup --value
+          printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: v29.10.2
+          rootless: true
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Build and export the exact hardened WAF image for scanning
+        env:
+          IMAGE: openappsec-rootless-waf:${{ github.sha }}
+        run: |
+          bash scripts/image/build.sh waf "$IMAGE"
+          docker save --output "$RUNNER_TEMP/waf-image.tar" "$IMAGE"
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: docker-archive:${{ runner.temp }}/waf-image.tar
+          format: spdx-json
+          output-file: sbom.spdx.json
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: docker-archive:${{ runner.temp }}/waf-image.tar
+          format: cyclonedx-json
+          output-file: sbom.cyclonedx.json
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waf-sboms
+          path: |
+            sbom.spdx.json
+            sbom.cyclonedx.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Require Snyk credentials
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: test -n "$SNYK_TOKEN" || { echo 'SNYK_TOKEN repository secret is required for container CVE scanning.' >&2; exit 1; }
+      - name: Export rootless Docker socket for Snyk CLI
+        run: |
+          docker_host=$(docker context inspect setup-docker-action --format '{{.Endpoints.docker.Host}}')
+          test -n "$docker_host"
+          printf 'DOCKER_HOST=%s\n' "$docker_host" >> "$GITHUB_ENV"
+          DOCKER_HOST="$docker_host" docker image inspect "openappsec-rootless-waf:${GITHUB_SHA}" >/dev/null
+      - name: Set up Snyk CLI
+        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master as of 2026-12-27
+        with:
+          snyk-version: v1.1310.0
+      # Match snyk/actions/docker: `snyk test --docker` supports
+      # --remote-repo-url, while `snyk container test` does not.
+      - name: Scan the built image with Snyk Container
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: >-
+          snyk test
+          --org=djr747
+          --remote-repo-url=${{ github.server_url }}/${{ github.repository }}
+          --file=docker/waf/Dockerfile
+          --severity-threshold=low
+          --json-file-output=snyk-container.json
+          --sarif-file-output=snyk-container.sarif
+          --docker "openappsec-rootless-waf:${GITHUB_SHA}"
+      - name: Upload Snyk container reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snyk-container-reports
+          path: |
+            snyk-container.json
+            snyk-container.sarif
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Enforce fixable high and critical CVE policy
+        if: always()
+        run: python3 scripts/snyk_container_gate.py snyk-container.json
