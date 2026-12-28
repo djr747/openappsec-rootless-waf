@@ -22,7 +22,9 @@ services:
     volumes:
       - ./deployment/nginx/conf.d:/etc/nginx/conf.d:ro
       - ./examples/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
+      # Certbot and deploy-certificate.sh write on the host; NGINX only reads these bind mounts.
       - ${WAF_CERT_ROOT:?Set the private certificate root}:/etc/waf/certs:ro
+      # The host Certbot writes HTTP-01 challenge files; NGINX serves them read-only.
       - ${WAF_ACME_WEBROOT:?Set the HTTP-01 webroot}:/var/lib/acme-webroot:ro
       - ${WAF_CROWDSEC_CONFIG_PATH:?Set the private CrowdSec bouncer configuration}:/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf:ro
       - ${WAF_STATE_ROOT:?Set the persistent state root}/data:/etc/cp/data:rw
