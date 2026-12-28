@@ -96,6 +96,8 @@ fog=$(docker run --detach --init --name "$fog_name" --network "$network" --netwo
     --entrypoint /usr/bin/python3 "$reference" -u /fixture/fog.py)
 
 if [[ $WAF_TEST_KIND == custom ]]; then
+    printf '%s\n' 'ci-openappsec-token' >"$work/agent-token"
+    chmod 0644 "$work/agent-token"
     cat >"$work/crowdsec-nginx-bouncer.conf" <<'EOF'
 ENABLED=true
 API_URL=http://crowdsec:8080
@@ -162,7 +164,10 @@ run_case() {
             --tmpfs /etc/cp/data:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec
             --tmpfs /var/log/nano_agent:uid=65532,gid=65532,mode=0750,nosuid,nodev,noexec)
         args=()
-        extra_mounts=(--mount "type=bind,src=$work/crowdsec-nginx-bouncer.conf,dst=/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf,readonly")
+        extra_mounts=(
+            --mount "type=bind,src=$work/agent-token,dst=/run/secrets/openappsec_agent_token,readonly"
+            --mount "type=bind,src=$work/crowdsec-nginx-bouncer.conf,dst=/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf,readonly"
+        )
     fi
     printf '\nRunning %s policy against the %s image\n' "$variant" "$WAF_TEST_KIND"
     if [[ $WAF_TEST_KIND == custom ]]; then

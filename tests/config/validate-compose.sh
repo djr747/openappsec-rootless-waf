@@ -29,6 +29,8 @@ config=$(WAF_IMAGE=openappsec-rootless-waf:test \
 
 python3 -c '
 import json, sys
+from pathlib import Path
+repo_root = Path(sys.argv[1])
 compose = json.load(sys.stdin)
 waf = compose["services"]["waf"]
 assert waf["image"] == "openappsec-rootless-waf:test"
@@ -42,6 +44,9 @@ assert "env_file" not in waf
 assert "AGENT_TOKEN" not in waf.get("environment", {})
 assert any(secret["source"] == "openappsec_agent_token" for secret in waf["secrets"])
 assert compose["secrets"]["openappsec_agent_token"]["file"].endswith("/agent-token")
+e2e = (repo_root / "tests/e2e/run.sh").read_text()
+assert "dst=/run/secrets/openappsec_agent_token,readonly" in e2e
+assert "ci-openappsec-token" in e2e
 assert waf["networks"]["management"]["ipv4_address"] == "198.51.100.20"
 assert {port["published"] for port in waf["ports"]} == {"18080", "18443"}
 mounts = {volume["target"]: volume for volume in waf["volumes"]}
@@ -51,4 +56,4 @@ assert mounts["/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf"]["source"].en
 assert compose["networks"]["applications"]["external"] is True
 assert compose["networks"]["management"]["external"] is True
 print("Compose deployment security and network invariants passed")
-' <<< "$config"
+' "$repo_root" <<< "$config"
