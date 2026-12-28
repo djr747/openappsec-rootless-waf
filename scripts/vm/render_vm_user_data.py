@@ -78,8 +78,6 @@ def render_user_data(ssh_key: str, password_hash: str, admin: str, ingress: str)
         "  - apparmor-utils",
         "  - acl",
         "  - ca-certificates",
-        "  - certbot",
-        "  - python3-certbot-dns-rfc2136",
         "  - curl",
         "  - dbus-user-session",
         "  - gnupg",

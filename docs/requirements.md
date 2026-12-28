@@ -13,7 +13,7 @@ Build a reusable, open-source reverse-proxy WAF appliance for a dedicated KVM
 virtual machine on an isolated DMZ network. The reference deployment protects
 one or more web applications; it is not a single-application image. This target
 combines NGINX, the real open-appsec behavioral/ML WAF and attachment, CrowdSec
-proxy-layer IP reputation, and external automated TLS management. CrowdSec is
+proxy-layer IP reputation, and in-image declarative automated TLS management. CrowdSec is
 required at the NGINX remediation layer; the real bouncer and exact-image
 acceptance test are implemented and pass hosted CI. KVM is required, not LXC. Debian 13 is the
 repository's reproducible reference guest baseline, selected for its official
@@ -108,13 +108,28 @@ being proxied. Examples use values such as `app-one.example.test` and
 
 ## 5. TLS, tunnel, and IP-reputation requirements
 
-- Support both ACME DNS-01 and HTTP-01 issuance/renewal. Keep certificate
-  private keys outside the WAF image and mount them read-only into NGINX.
-- Renewal is performed by an unprivileged service. Before applying a renewal or
-  route change, validate the complete NGINX configuration; reload only after
-  validation succeeds. A failed validation must leave the working proxy in
-  service. Document how the host-side renewal service reaches the rootless
-  daemon without exposing its control socket to the network.
+- Support both ACME DNS-01 and HTTP-01 issuance/renewal. Private keys remain
+  persistent runtime state in `/var/lib/waf/acme`; NGINX reads live pairs from
+  `/etc/waf/certs`, never from a host-managed certificate directory.
+- TLS certificates and ACME account state are managed by the in-image runtime
+  from declarative desired state, with persistent Docker-managed volumes and
+  no host-side renewal service or deployment hook in the supported path.
+- Use a checksum-pinned native ACME client inside the image. The manifest is
+  mounted read-only; DNS credentials are read-only secrets and HTTP-01 files
+  use a container-managed writable volume.
+- ACME account and private-key material persist in `/var/lib/waf/acme`; no
+  private keys are baked into the image or committed to Git. NGINX consumes
+  live certificate pairs from `/etc/waf/certs`, populated on a writable tmpfs
+  and atomically replaced.
+- Startup restores existing valid persistent certificates without reissuance.
+  A missing initial certificate uses a temporary bootstrap pair only until
+  initial ACME issuance succeeds; a container restart reuses persistent state
+  rather than replacing keys.
+- A renewal candidate is promoted only after certificate/key consistency checks
+  and a complete NGINX configuration validation. NGINX then reloads gracefully;
+  container restart is not used. Failed validation or reload restores the
+  previous live and persistent certificate state while the working proxy stays
+  in service.
 - Support an outbound tunnel connector and document independent connector
   placement for redundancy. Do not require inbound internet access to the VM
   when the selected exposure model is tunnel-only.
@@ -185,7 +200,7 @@ not on intended future work.
 | Advanced NGINX profiles | Streaming, WebSocket, TLS, limits, keepalive, route trust examples validated against image | Examples are present and syntax-tested; streaming and client-attribution behavior are not yet exercised end to end |
 | Guest OS selection and KVM provisioning | Threat-model rationale, reproducible guest build, and security-state checks | Debian 13 is selected as a reproducible reference baseline; cloud-init/KVM build artifacts and unit tests exist, but no guest boot/hardening run has been verified |
 | KVM DMZ network attachment | Hypervisor-neutral guidance and verified guest attachment | The script requires an existing operator-selected libvirt network and does not modify it; live network attachment is not verified |
-| Certificate issuance/renewal | DNS-01 and HTTP-01 renewal tests plus validate-before-reload behavior | HTTP-01 and RFC2136 DNS-01 paths are documented; deployment-hook rollback tests pass, but no ACME issuance or renewal has been run with a real provider |
+| Certificate issuance/renewal | In-image declarative DNS-01 and HTTP-01 issuer, persistent restart state, certificate/key checks, NGINX validate-before-reload, and rollback | Go manager regression tests cover manifest parsing, restart restoration, bootstrap issuance, promotion, argument construction, and rollback. The exact image builds and contains native `lego` 5.10.3. An isolated Pebble run exercised real native-client and manager issuance, persistent-state reuse after live-state reset, and no reload for an up-to-date renewal. Production-provider DNS/HTTP edge validation, a full container restart, and an actual NGINX renewal reload remain unverified. |
 | CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Exact-image rootless CrowdSec enforcement E2E passed in hosted CI on `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e`. Production LAPI connectivity and operator-specific trust settings remain deployment validation. |
 | Tunnel route declaration and real-IP trust | Config-defined route class and positive/negative trust tests | Tunnel and direct route examples declare separate trust rules; positive/negative source-attribution E2E remains missing |
 | Recovery, update, backup, rollback | Documented and exercised VM lifecycle procedures | Update and recovery guidance is documented; encrypted backup/restore and live rollback drills remain unaccepted |

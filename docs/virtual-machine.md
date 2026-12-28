@@ -65,7 +65,7 @@ The Docker output must identify rootless security mode. `cloud-init status` must
 
 ## Runbook phase 3 — Prepare the rootless image deployment
 
-Prepare the repository and deployment files first. Cloud-init creates `/opt/waf` as the deployment root owned by `waf-runtime`. Keep source and operator files in their defined locations: image Dockerfiles and runtime code in `docker/`, image inputs in `config/image-build.env`, build helpers in `scripts/image/`, host provisioning in `scripts/vm/`, certificate operations in `scripts/certificates/`, and Compose plus runnable configuration examples in `examples/`. There is no Docker Bake/HCL entry point.
+Prepare the repository and deployment files first. Cloud-init creates `/opt/waf` as the deployment root owned by `waf-runtime`. Keep source and operator files in their defined locations: image Dockerfiles and runtime code in `docker/`, image inputs in `config/image-build.env`, build helpers in `scripts/image/`, host provisioning in `scripts/vm/`, the Compose container-lifecycle unit in `scripts/certificates/waf-compose.service`, and Compose plus runnable configuration examples in `examples/`. There is no Docker Bake/HCL entry point.
 
 ```bash
 sudo -u waf-runtime git clone --depth 1 https://github.com/djr747/openappsec-rootless-waf.git /home/waf-runtime/openappsec-rootless-waf
@@ -104,11 +104,11 @@ set -a
 . ./.env
 set +a
 export WAF_SUBUID_START="$(awk -F: -v user=waf-runtime '$1 == user { print $2; exit }' /etc/subuid)"
-sudo --preserve-env=WAF_STATE_ROOT,WAF_CERT_ROOT,WAF_ACME_WEBROOT,WAF_SECRET_ROOT,WAF_AGENT_TOKEN_FILE,WAF_CROWDSEC_CONFIG_PATH,WAF_SUBUID_START,WAF_RUNTIME_USER bash scripts/vm/prepare-rootless-layout.sh
-getfacl -p "$WAF_SECRET_ROOT" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"
+sudo --preserve-env=WAF_STATE_ROOT,WAF_ACME_CONFIG_PATH,WAF_SECRET_ROOT,WAF_AGENT_TOKEN_FILE,WAF_CROWDSEC_CONFIG_PATH,WAF_SUBUID_START,WAF_RUNTIME_USER bash scripts/vm/prepare-rootless-layout.sh
+getfacl -p "$WAF_SECRET_ROOT" "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"
 ```
 
-The helper creates the persistent state, certificate, challenge-webroot, and secret directories owned by `waf-runtime`, so the unprivileged certificate-renewal service can write its files. It then grants the host UID mapped from container UID 65532 traverse-only access to the secret directory and read-only ACL access to the two regular, non-symlink secret files. The example secrets are below `/home/waf-runtime/.config/waf/secrets`; the helper adds traverse-only ACL entries to each parent directory because the container's mapped host UID is not the `waf-runtime` account. It grants no directory-list permission to that mapped UID on those parents. Re-run the helper after rotating or replacing either file, because a new inode does not inherit the old file ACL. Confirm readability with the actual rootless daemon; do not make secrets world-readable.
+The helper creates only persistent agent-state and private configuration directories. Docker named volumes own the ACME account/key state and HTTP-01 challenge files inside the container; no host certificate directory or host renewal writer is required. For the private declarative manifest and the two regular, non-symlink secret files, the helper grants the host UID mapped from container UID 65532 traverse-only access to their parent directories and read-only ACL access to the files. The example files are below `/home/waf-runtime/.config/waf/secrets`; the helper adds traverse-only ACL entries to each parent directory because the mapped UID is not the `waf-runtime` account. It grants no directory-list permission to that UID. Re-run the helper after rotating or replacing any declared file, because a new inode does not inherit the old file ACL. Confirm readability with the actual rootless daemon; do not make these files world-readable.
 
 Validate and start the rendered deployment:
 
@@ -121,59 +121,44 @@ sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -
 
 The inspection must show UID/GID `65532:65532`, a read-only root filesystem, privileged mode `false`, and private IPC. Then confirm a real open-appsec Prevent event, client-visible 403, absence at the origin, a CrowdSec decision test, and exported deny-counter increment using `tests/e2e/` and `tests/crowdsec/`. A healthy container or successful metrics scrape alone does not prove inspection.
 
-Install the systemd user units and hook as the `waf-runtime` account, then enable the services after the private Compose environment and network exist:
+Install only the systemd user unit for the Compose container lifecycle after the private environment and networks exist. Certificate issuance and renewal are handled inside the WAF container; there is no host certificate timer or deployment hook to install.
 
 ```bash
 sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.config/systemd/user
 sudo -u waf-runtime install -m 0644 scripts/certificates/waf-compose.service /home/waf-runtime/.config/systemd/user/
-sudo -u waf-runtime install -m 0644 scripts/certificates/waf-cert-renew.service /home/waf-runtime/.config/systemd/user/
-sudo -u waf-runtime install -m 0644 scripts/certificates/waf-cert-renew.timer /home/waf-runtime/.config/systemd/user/
-sudo -u waf-runtime install -m 0750 scripts/certificates/deploy-certificate.sh /opt/waf/deploy-certificate.sh
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" systemctl --user daemon-reload
-sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" systemctl --user enable --now waf-compose.service waf-cert-renew.timer
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" systemctl --user enable --now waf-compose.service
 ```
 
-The rootless user service is expected to remain active after logout because cloud-init enabled lingering. Verify `systemctl --user status waf-compose.service waf-cert-renew.timer` and reboot the guest once before treating boot persistence as accepted.
+The rootless user service remains active after logout because cloud-init enabled lingering. Verify `systemctl --user status waf-compose.service` and reboot the guest once before treating boot persistence as accepted.
 
-## Runbook phase 4 — Install certificates and validate renewal
+## Runbook phase 4 — Configure declarative certificates
 
-The certificate and HTTP-01 paths are writable by the host-side Certbot renewal service. Their `:ro` flags apply only inside the WAF container: Certbot writes renewed files to the host bind-mount source, while NGINX can read but cannot alter certificates or challenge files. `scripts/certificates/deploy-certificate.sh` stages each renewed certificate on the host, grants read access only to the mapped WAF UID, validates NGINX configuration inside the container, and requests a reload only after validation succeeds. If validation or reload fails, the hook restores the previous certificate directory. Its behavior is regression-tested with success and failure fixtures; the repository does not claim that a live ACME provider or a production renewal has been exercised.
+The WAF image contains the native ACME client and the runtime certificate manager. The supported deployment has no host Certbot, renewal timer, or certificate deployment hook. Compose sets `WAF_ACME_REQUIRED=true`, so a missing or unreadable manifest fails startup instead of silently disabling TLS. Copy [`../examples/deployment/acme-certificates.example.json`](../examples/deployment/acme-certificates.example.json) to the private path named by `WAF_ACME_CONFIG_PATH`, then edit the manifest privately. It contains the desired domains, account email, ACME server, challenge settings, and renewal interval. Do not put private keys, ACME account state, or DNS credentials in the manifest or Git.
 
-Install a certificate using one of the following challenge modes. Use a real domain and operator-controlled account email privately; the names shown below are documentation examples. Certbot's webroot authenticator uses HTTP-01 on port 80. Its DNS plugins use DNS-01; DNS-01 is the appropriate path for a tunnel-only route that has no inbound public HTTP path, and it supports wildcard certificates.[3]
+For HTTP-01, set each certificate's `challenge.type` to `http-01` and leave `challenge.webroot` as `/var/lib/acme-webroot` (the default). The Compose template stores that webroot in a Docker named volume, and both NGINX virtual hosts serve `/.well-known/acme-challenge/` from it. Public ACME TCP/80 requests must be forwarded by the operator-managed ingress path to the guest's high host port `18080`; the Compose template does not create a privileged host listener. A tunnel-only route has no inbound public HTTP path, so use DNS-01 for that route instead.
 
-HTTP-01 requires the public ACME request on TCP/80 to reach the guest's high host port 18080 through the operator-managed ingress forwarding path. The Compose template does not bind a privileged host port and the guest firewall must allow the forwarded source range. The NGINX examples serve `/.well-known/acme-challenge/` from the shared webroot before redirecting other HTTP traffic. Example issuance command:
+For DNS-01, set `challenge.type` to `dns-01`, set `challenge.provider` to a provider supported by the pinned native client, and set `challenge.credentialsFile` to a read-only file such as `/run/secrets/dns-provider`. Add that file as a Compose secret read-only where the provider requires it. Never place DNS update credentials in the manifest, image, or source control. The manifest schema and validation rules are implemented in `docker/waf/runtime/acme.go`; the example manifest demonstrates HTTP-01 only.
+
+At startup the manager reads the manifest and restores valid certificates from the persistent Docker volume `/var/lib/waf/acme`. Existing certificates are reused across container restarts; missing initial certificates use a temporary bootstrap pair only until initial issuance succeeds. Live pairs are staged below `/etc/waf/certs` on a writable tmpfs and atomically promoted after certificate/key consistency checks and `nginx -t`. Renewal performs a graceful NGINX reload, not a container restart. A failed validation or reload restores the previous live and persistent pair.
+
+Validate the rendered deployment and inspect the native client directly (the image intentionally has no shell):
 
 ```bash
-DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock" certbot --config-dir /home/waf-runtime/.config/letsencrypt \
-  --work-dir /home/waf-runtime/.local/state/letsencrypt/work \
-  --logs-dir /home/waf-runtime/.local/state/letsencrypt/logs \
-  certonly --non-interactive --agree-tos --email "$WAF_ACME_EMAIL" \
-  --webroot --webroot-path "$WAF_ACME_WEBROOT" \
-  --cert-name app-two -d app-two.example.test \
-  --deploy-hook /opt/waf/deploy-certificate.sh
+cd /opt/waf
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker compose --project-directory /opt/waf -f /opt/waf/examples/deployment/compose.yaml config --quiet
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker exec waf /usr/local/bin/lego --version
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker exec waf /usr/sbin/nginx -t
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker compose --project-directory /opt/waf -f /opt/waf/examples/deployment/compose.yaml logs --tail=100 waf
 ```
 
-DNS-01 uses the packaged Certbot RFC 2136 plugin as the provider-neutral reference. Store its credentials file under the runtime user's private configuration directory with mode `0600`; do not put DNS update credentials in this repository. Example issuance command:
-
-```bash
-DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock" certbot --config-dir /home/waf-runtime/.config/letsencrypt \
-  --work-dir /home/waf-runtime/.local/state/letsencrypt/work \
-  --logs-dir /home/waf-runtime/.local/state/letsencrypt/logs \
-  certonly --non-interactive --agree-tos --email "$WAF_ACME_EMAIL" \
-  --authenticator dns-rfc2136 \
-  --dns-rfc2136-credentials /home/waf-runtime/.config/letsencrypt/rfc2136.ini \
-  --dns-rfc2136-propagation-seconds 60 \
-  --cert-name app-one -d app-one.example.test \
-  --deploy-hook /opt/waf/deploy-certificate.sh
-```
-
-After a successful first issuance, the deploy hook installs the certificate and reloads NGINX. The timer runs `certbot renew` twice daily; Certbot renews only certificates that are due. Verify renewal state with `certbot certificates` and a manual dry run using the selected authenticator, then inspect the user service journal. A dry run does not prove a production provider's DNS/API credentials or edge forwarding; those remain operator-specific acceptance checks.
+The repository's Go tests exercise manifest parsing, restart restoration, bootstrap issuance, successful promotion, and rollback with a fake ACME executor. A separate isolated Pebble run used the exact image's native `lego` and the real manager to verify issuance, persistent-state reuse after clearing live state, and no reload for an up-to-date renewal. It did not exercise a real DNS provider, public HTTP-01 edge forwarding, a full container restart, or an actual NGINX renewal reload; those remain acceptance gaps.
 
 ## Runbook phase 5 — Update, back up, roll back, and recover
 
 Keep the VM image and the WAF container image as separate release units. To update the image, build and scan the candidate, run the exact-image E2E and NGINX configuration tests, then update the private Compose image reference and recreate the container. Do not replace the currently running image until its candidate is verified. Preserve the previous image tag and the prior private configuration so rollback is a Compose image/config rollback, not an in-place mutation of the running container.
 
-Back up the VM definition and encrypted guest data through the operator's approved backup system. The WAF state directory includes enrollment credentials and must be encrypted at rest and access-controlled. Keep private TLS keys and DNS credentials out of source control and include them in backup only under the operator's secret-handling policy. The cloud-init seed contains an administrator password hash and should be deleted after first-boot checks. This repository does not yet automate encrypted backups, restore drills, or hypervisor recovery; those are acceptance gaps, not claims of completion.
+Back up the VM definition and encrypted guest data through the operator's approved backup system. The WAF state directory includes enrollment credentials and must be encrypted at rest and access-controlled. Back up the persistent `waf_acme_state` named volume and the private declarative manifest under the same secret-handling policy; ACME account material and private keys must never enter source control. DNS credentials remain separate read-only secrets. The cloud-init seed contains an administrator password hash and should be deleted after first-boot checks. This repository does not yet automate encrypted backups, restore drills, or hypervisor recovery; those are acceptance gaps, not claims of completion.
 
 For a failed guest provisioning run, inspect cloud-init and system logs from the console. For a failed WAF startup, inspect `docker compose logs waf`, the rootless daemon journal, and the mounted persistent agent logs. Do not clear or replace `/etc/cp/data` without preserving a secure backup; doing so can lose enrollment state and force a new registration. If the WAF fails its enforcement check, remove it from traffic at the operator-controlled ingress and restore the last verified image/configuration.
 
@@ -187,7 +172,7 @@ The image includes the CrowdSec NGINX Lua bouncer. Configure it with a private, 
 
 ## Acceptance status
 
-The custom image build and credential-free real-handler enforcement are exercised by repository CI. The sanitized NGINX examples are now multi-host and config-tested. The guest generator, rootless deployment template, and certificate deployment hook are present and their local regression checks run, but the KVM guest has not been booted in this environment and no real ACME issuance or renewal has been completed here. Route-level E2E, a private metrics scrape from a real management network, behavioral-classification acceptance, encrypted backup/restore, and live reboot/rollback drills remain unaccepted. The requirements ledger in [`requirements.md`](requirements.md) is the definitive status record.
+The exact custom image was built locally and passed NGINX configuration and credential-free real-handler enforcement checks. The sanitized NGINX examples are multi-host and config-tested. The guest generator, rootless deployment template, and in-image declarative certificate manager are present; local Go and configuration regression checks pass. Isolated Pebble issuance and persistent-state reuse also passed, but the KVM guest has not been booted and production-provider DNS/HTTP validation, a full container restart, and an actual NGINX renewal reload remain unaccepted. Route-level E2E, a private metrics scrape from a real management network, behavioral-classification acceptance, encrypted backup/restore, and live reboot/rollback drills remain unaccepted. The requirements ledger in [`requirements.md`](requirements.md) is the definitive status record.
 
 ## Sources
 
@@ -195,4 +180,4 @@ The custom image build and credential-free real-handler enforcement are exercise
 2. [Docker Engine rootless mode](https://docs.docker.com/engine/security/rootless/) (installation prerequisites, subordinate UID/GID mapping, lingering, and service startup).
 3. [Docker Engine on Debian](https://docs.docker.com/engine/install/debian/) (supported Debian releases, signed APT repository, packages, and published-port firewall limitations).
 4. [Debian `unattended-upgrade(8)` manual](https://manpages.debian.org/trixie/unattended-upgrades/unattended-upgrade.8.en.html) (APT periodic security updates and the `apt-daily-upgrade.service` execution path).
-5. [Certbot user guide](https://eff-certbot.readthedocs.io/en/stable/using.html) (webroot HTTP-01, DNS plugins, issuance and renewal hooks).
+5. [lego documentation](https://go-acme.github.io/lego/) and [v5.10.3 release](https://github.com/go-acme/lego/releases/tag/v5.10.3) (native ACME client and pinned runtime version).

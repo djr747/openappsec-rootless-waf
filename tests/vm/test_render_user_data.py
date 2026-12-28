@@ -20,6 +20,8 @@ class RenderUserDataTests(unittest.TestCase):
         self.assertIn("PermitRootLogin no", rendered)
         self.assertIn("ip saddr 198.51.100.0/24 tcp dport 22 accept", rendered)
         self.assertIn("  - git", rendered)
+        self.assertNotIn("certbot", rendered)
+        self.assertNotIn("WAF_CERT_ROOT", rendered)
         self.assertIn("policy drop;", rendered)
         self.assertNotIn("tcp dport 18081 accept", rendered)
         self.assertNotIn("tcp dport 19465 accept", rendered)

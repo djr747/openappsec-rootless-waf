@@ -29,23 +29,23 @@ jobs:
         run: test -z "$(gofmt -l docker/waf/runtime/*.go)"
       - name: Run guest provisioning regression tests
         run: python3 -m unittest discover -s tests/vm -v
-      - name: Run certificate deployment regression tests
-        run: python3 -m unittest discover -s tests/certificates -v
+      - name: Run image configuration regression tests
+        run: python3 -m unittest discover -s tests/config -v
       - name: Validate the rootless Compose deployment template
         run: bash tests/config/validate-compose.sh
-      - name: Check provisioning and certificate scripts
+      - name: Check provisioning scripts
         run: |
-          for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/image/install-crowdsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh tests/crowdsec/run.sh; do
+          for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/image/install-crowdsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh tests/crowdsec/run.sh; do
             bash -n "$script"
           done
       - name: Validate hardened runtime base and artifact stages
         run: bash tests/config/validate-image-stages.sh
       - name: Run runtime unit tests
         working-directory: docker/waf/runtime
-        run: GO111MODULE=off go test -v main.go metrics.go status.go nginx.go drop_bridge.go main_test.go
+        run: GO111MODULE=off go test -v main.go metrics.go status.go nginx.go drop_bridge.go acme.go main_test.go acme_test.go
       - name: Run go vet
         working-directory: docker/waf/runtime
-        run: GO111MODULE=off go vet main.go metrics.go status.go nginx.go drop_bridge.go
+        run: GO111MODULE=off go vet main.go metrics.go status.go nginx.go drop_bridge.go acme.go
 
   runtime-binary:
     name: Build WAF runtime binary
@@ -60,7 +60,7 @@ jobs:
           cache: false
       - name: Build the static WAF runtime binary
         working-directory: docker/waf/runtime
-        run: GO111MODULE=off CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/waf-runtime" main.go metrics.go status.go nginx.go drop_bridge.go
+        run: GO111MODULE=off CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/waf-runtime" main.go metrics.go status.go nginx.go drop_bridge.go acme.go
       - name: Verify binary format and upload artifact
         run: |
           file "$RUNNER_TEMP/waf-runtime"
@@ -131,6 +131,10 @@ jobs:
         run: |
           bash scripts/image/build.sh waf openappsec-rootless-waf:ci
           docker save openappsec-rootless-waf:ci -o "$RUNNER_TEMP/waf-image.tar"
+      - name: Verify the in-image native ACME client
+        run: |
+          docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci --version
+          test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci)" = 65532:65532
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: custom-waf-image

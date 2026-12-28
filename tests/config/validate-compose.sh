@@ -10,6 +10,8 @@ trap 'rm -rf "$test_dir"' EXIT
 chmod 0600 "$test_dir/agent-token"
 : > "$test_dir/crowdsec-nginx-bouncer.conf"
 chmod 0600 "$test_dir/crowdsec-nginx-bouncer.conf"
+printf '%s\n' '{"version":1,"email":"ops@example.test","server":"letsencrypt","acceptTermsOfService":true,"certificates":[]}' > "$test_dir/certificates.json"
+chmod 0600 "$test_dir/certificates.json"
 
 cd "$repo_root"
 config=$(WAF_IMAGE=openappsec-rootless-waf:test \
@@ -18,8 +20,7 @@ config=$(WAF_IMAGE=openappsec-rootless-waf:test \
   WAF_METRICS_ADDRESS=198.51.100.20 \
   WAF_APPLICATION_NETWORK=waf-app-test \
   WAF_MANAGEMENT_NETWORK=waf-management-test \
-  WAF_CERT_ROOT="$test_dir/certs" \
-  WAF_ACME_WEBROOT="$test_dir/webroot" \
+  WAF_ACME_CONFIG_PATH="$test_dir/certificates.json" \
   WAF_STATE_ROOT="$test_dir/state" \
   WAF_SECRET_ROOT="$test_dir" \
   WAF_AGENT_TOKEN_FILE="$test_dir/agent-token" \
@@ -50,9 +51,26 @@ assert "ci-openappsec-token" in e2e
 assert waf["networks"]["management"]["ipv4_address"] == "198.51.100.20"
 assert {port["published"] for port in waf["ports"]} == {"18080", "18443"}
 mounts = {volume["target"]: volume for volume in waf["volumes"]}
-for target in ("/etc/nginx/conf.d", "/ext/appsec/local_policy.yaml", "/etc/waf/certs", "/var/lib/acme-webroot", "/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf"):
+for target in ("/etc/nginx/conf.d", "/ext/appsec/local_policy.yaml", "/etc/waf/acme/certificates.json", "/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf"):
     assert mounts[target]["read_only"] is True, target
-assert mounts["/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf"]["source"].endswith("/crowdsec-nginx-bouncer.conf")
+assert mounts["/etc/waf/acme/certificates.json"]["source"].endswith("/certificates.json")
+assert waf["environment"]["WAF_ACME_REQUIRED"] == "true"
+assert mounts["/etc/nginx/conf.d"]["source"] == str(repo_root / "examples/nginx/conf.d")
+assert (repo_root / "examples/nginx/conf.d").is_dir()
+for target in ("/var/lib/waf/acme", "/var/lib/acme-webroot"):
+    assert mounts[target]["type"] == "volume", target
+    assert not mounts[target].get("read_only", False), target
+assert "/etc/waf/certs" not in mounts
+tmpfs_targets = {
+    entry["target"] if isinstance(entry, dict) else entry.split(":", 1)[0]
+    for entry in waf.get("tmpfs", [])
+}
+assert "/etc/waf/certs" in tmpfs_targets
+assert {"waf_acme_state", "waf_acme_webroot"} <= set(compose.get("volumes", {}))
+compose_text = (repo_root / "examples/deployment/compose.yaml").read_text()
+assert "WAF_CERT_ROOT" not in compose_text
+assert "WAF_ACME_WEBROOT" not in compose_text
+assert "Certbot" not in compose_text
 assert compose["networks"]["applications"]["external"] is True
 assert compose["networks"]["management"]["external"] is True
 print("Compose deployment security and network invariants passed")

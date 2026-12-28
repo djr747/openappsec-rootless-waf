@@ -14,8 +14,23 @@ exporter.write_text(json.dumps(config, indent=2) + "\n")
 # fails; this is local component logging, not an external metrics label.
 debug_path = seed / "cp-nano-prometheus-debug-conf.json"
 debug = json.loads(debug_path.read_text())
-for stream in debug.get("Debug", [{}])[0].get("Streams", []):
-    stream["D_PROMETHEUS"] = "Trace"
+debug_entries = debug.get("Debug")
+if debug_entries is None:
+    debug_entries = []
+if not isinstance(debug_entries, list):
+    raise ValueError("Debug must be a list")
+for debug_entry in debug_entries:
+    if not isinstance(debug_entry, dict):
+        raise ValueError("Debug entries must be objects")
+    streams = debug_entry.get("Streams")
+    if streams is None:
+        streams = []
+    if not isinstance(streams, list):
+        raise ValueError("Debug Streams must be a list")
+    for stream in streams:
+        if not isinstance(stream, dict):
+            raise ValueError("Debug stream entries must be objects")
+        stream["D_PROMETHEUS"] = "Trace"
 debug_path.write_text(json.dumps(debug, indent=2) + "\n")
 
 settings_path = seed / "settings.json"

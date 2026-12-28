@@ -10,7 +10,7 @@ The selected KVM reference guest is Debian 13 with a hardened cloud-init baselin
 - Credential-free end-to-end policy enforcement using the real open-appsec processes and attachment, with only the external Fog endpoint mocked. CI checks the Prevent event, 403, origin absence, allowed traffic, and the private deny metric.
 - Two generic, independently configured NGINX routes: one tunnel-facing and one direct-facing, with separate upstreams. Examples include WebSocket forwarding, keepalive, request-size and rate/connection limits, TLS configuration, safe HTTP handling, and a long-lived unbuffered event route. CI runs `nginx -t` against the exact custom image.
 - A KVM/libvirt guest build script and Debian 13 cloud-init hardening configuration, plus a rootless Compose deployment template.
-- Certbot HTTP-01 and RFC 2136 DNS-01 reference flows, a user-level renewal timer, and a validate-before-reload certificate deployment hook. Hook behavior has regression tests; no real ACME provider issuance or renewal is claimed.
+- In-image, declarative ACME certificate management with a checksum-pinned native client. HTTP-01 and DNS-01 use container-managed persistent state; renewal validates NGINX and gracefully reloads without a container restart. Unit tests use a fake executor; isolated Pebble issuance and persistent-state reuse are recorded separately in the acceptance ledger.
 - Separate CI and security workflows for runtime, image, UI, CodeQL, Snyk Code, Snyk Container, SBOM, and fix-aware container CVE gate behavior.
 
 The complete requirements and current acceptance evidence are in [docs/requirements.md](docs/requirements.md). The local open-appsec policy example is [`examples/appsec/local_policy.yaml`](examples/appsec/local_policy.yaml); Compose mounts it read-only. It demonstrates an explicit `prevent-learn` mode and a 403 response. Review and adapt it before production use; example policy is not proof of enforcement. Advanced NGINX routes live in [`examples/nginx/conf.d`](examples/nginx/conf.d/).
@@ -24,10 +24,9 @@ bash scripts/image/build.sh waf openappsec-rootless-waf:dev
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/e2e/run.sh
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/config/validate-nginx-examples.sh
 python3 -m unittest discover -s tests/vm -v
-python3 -m unittest discover -s tests/certificates -v
 bash tests/config/validate-compose.sh
 WAF_TEST_IMAGE=openappsec-rootless-waf:dev bash tests/crowdsec/run.sh
-for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/image/install-crowdsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh scripts/certificates/deploy-certificate.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh tests/crowdsec/run.sh; do
+for script in scripts/image/build.sh scripts/image/build-nginx.sh scripts/image/install-openappsec.sh scripts/image/install-crowdsec.sh scripts/vm/build-kvm-vm.sh scripts/vm/prepare-rootless-layout.sh tests/config/validate-compose.sh tests/config/validate-nginx-examples.sh tests/config/validate-image-stages.sh tests/crowdsec/run.sh; do
   bash -n "$script"
 done
 bash scripts/image/build.sh status-ui openappsec-rootless-waf-status:dev
@@ -40,7 +39,7 @@ The VM creation step requires an actual KVM/libvirt host and is not run by the g
 
 The image build produces the WAF container artifact, not a VM. `scripts/vm/build-kvm-vm.sh` separately creates a Debian 13 KVM guest on an operator-created libvirt network. Image inputs are kept in `config/image-build.env`; one build entry point, `scripts/image/build.sh`, handles both image targets and always pulls current base tags. The rootless deployment template is `examples/deployment/compose.yaml`. The VM script does not modify hypervisor networking or firewall state.
 
-Before deployment, copy the generic NGINX route examples into a private configuration directory, replace the documentation-only hosts, backend aliases, and connector source with operator-approved values, prepare the private `.env` and enrollment-token files, and create the external application and management networks. Never commit private routes, credentials, agent state, DNS credentials, or certificate keys. The private management network is separate from application ingress and carries the metrics endpoint.
+Before deployment, copy the generic NGINX route examples into a private configuration directory, replace the documentation-only hosts, backend aliases, and connector source with operator-approved values, prepare the private `.env`, declarative ACME manifest, and enrollment-token files, and create the external application and management networks. Never commit private routes, credentials, agent state, DNS credentials, ACME account state, or certificate keys. The private management network is separate from application ingress and carries the metrics endpoint.
 
 For the complete guest hardening checks, rootless deployment steps, HTTP-01/DNS-01 issuance, renewal, rollback, and recovery notes, see [docs/virtual-machine.md](docs/virtual-machine.md).
 
@@ -55,7 +54,11 @@ clients / outbound tunnel connector
           |                 +--> private management metrics
           +--> multiple application backends
 
-unprivileged Certbot service --> private certificate directory (read-only in WAF)
+rootless WAF container
+  +--> in-image ACME manager (native client)
+  |       +--> Docker volume: ACME account and private keys
+  |       +--> NGINX validation and graceful reload
+  +--> multiple application backends
 KVM guest (Debian 13 reference) --> rootless Docker service
 ```
 

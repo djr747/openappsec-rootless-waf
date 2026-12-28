@@ -187,12 +187,16 @@ func configureFog(policyPath, address string) error {
 	if err != nil || u.Host == "" || u.Port() == "" {
 		return fmt.Errorf("FOG_ADDRESS must be a URL with host and port, e.g. http://127.0.0.1:18082")
 	}
+	encodedAddress, err := json.Marshal(address)
+	if err != nil {
+		return err
+	}
 	data, err := os.ReadFile(policyPath)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return err
 		}
-		data = []byte(`{"orchestration":{"fog-address":"` + address + `"}}`)
+		data = []byte(`{"orchestration":{"fog-address":` + string(encodedAddress) + `}}`)
 	} else {
 		var policy map[string]json.RawMessage
 		if err := json.Unmarshal(data, &policy); err != nil {
@@ -207,7 +211,7 @@ func configureFog(policyPath, address string) error {
 		if orchestration == nil {
 			orchestration = map[string]json.RawMessage{}
 		}
-		orchestration["fog-address"] = json.RawMessage(`"` + address + `"`)
+		orchestration["fog-address"] = json.RawMessage(encodedAddress)
 		policy["orchestration"], err = json.Marshal(orchestration)
 		if err != nil {
 			return err
@@ -482,6 +486,11 @@ func supervise(ctx context.Context, bind string) error {
 		return err
 	}
 
+	certificateManager, err := configureACME(os.Getenv("WAF_ACME_CONFIG"))
+	if err != nil {
+		return fmt.Errorf("configure in-image ACME: %w", err)
+	}
+
 	var children []*exec.Cmd
 	defer func() {
 		for _, child := range children {
@@ -533,6 +542,9 @@ func supervise(ctx context.Context, bind string) error {
 				return err
 			}
 		}
+	}
+	if certificateManager != nil {
+		go certificateManager.run(ctx)
 	}
 	select {
 	case err := <-failures:

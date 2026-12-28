@@ -30,6 +30,44 @@ func TestVendorCommandPolicy(t *testing.T) {
 	}
 }
 
+func TestConfigureFogEscapesAddressAsJSONString(t *testing.T) {
+	address := `http://127.0.0.1:18082/tenant"quoted`
+	for _, existingPolicy := range []bool{false, true} {
+		name := "new policy"
+		if existingPolicy {
+			name = "existing policy"
+		}
+		t.Run(name, func(t *testing.T) {
+			policyPath := filepath.Join(t.TempDir(), "policy.json")
+			if existingPolicy {
+				if err := os.WriteFile(policyPath, []byte(`{"orchestration":{"retained":true}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := configureFog(policyPath, address); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(policyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var policy struct {
+				Orchestration map[string]json.RawMessage `json:"orchestration"`
+			}
+			if err := json.Unmarshal(data, &policy); err != nil {
+				t.Fatalf("policy is not valid JSON: %v", err)
+			}
+			var got string
+			if err := json.Unmarshal(policy.Orchestration["fog-address"], &got); err != nil {
+				t.Fatalf("fog-address is not a JSON string: %v", err)
+			}
+			if got != address {
+				t.Fatalf("fog-address = %q; want %q", got, address)
+			}
+		})
+	}
+}
+
 func TestAgentTokenFileIsPassedOnlyAsOrchestrationEnvironment(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent-token")
 	if err := os.WriteFile(path, []byte("one-time-token\n"), 0600); err != nil {
