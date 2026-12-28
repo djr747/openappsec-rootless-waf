@@ -17,7 +17,23 @@ grep -Fq 'lua-resty-lrucache/lib/resty/.' "$repo/scripts/image/install-crowdsec.
 grep -Fq 'LUA_RESTY_CORE_VERSION=v0.1.32' "$inputs"
 grep -Fq 'LUA_RESTY_LRUCACHE_VERSION=v0.15' "$inputs"
 grep -Fq 'NGX_LUA_MODULE_VERSION=v0.10.29' "$inputs"
+grep -Fq 'NGX_DEVEL_KIT_VERSION=v0.3.4' "$inputs"
+grep -Fqx 'NGINX_VERSION=1.30.9' "$inputs"
+grep -Fqx 'NGINX_CHECKSUM=ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039' "$inputs"
+grep -Fqx 'ATTACHMENT_REVISION=4c88f6389e301fd1958b0448f0e0ce01888a20c5' "$inputs"
+grep -Fq 'git clone --quiet --filter=blob:none --no-checkout' "$repo/scripts/image/build.sh"
+grep -Fq 'git -C "$source_repo" switch --quiet --detach "$ATTACHMENT_REVISION"' "$repo/scripts/image/build.sh"
+grep -Fq 'git -C "$source_repo" archive "$ATTACHMENT_REVISION"' "$repo/scripts/image/build.sh"
+grep -Fq 'ARG LUA_RESTY_CORE_VERSION' "$dockerfile"
+grep -Fq 'ARG LUA_RESTY_LRUCACHE_VERSION' "$dockerfile"
 grep -Fq '"$LUA_RESTY_CORE_VERSION" "$LUA_RESTY_LRUCACHE_VERSION"' "$dockerfile"
+for arg in NGINX_VERSION NGINX_CHECKSUM ATTACHMENT_REVISION; do
+    grep -Fq "$arg=\$$arg" "$repo/scripts/image/build.sh"
+    if grep -Eq "^ARG $arg=" "$dockerfile"; then
+        printf '%s must be supplied by config/image-build.env, not defaulted in the Dockerfile\n' "$arg" >&2
+        exit 1
+    fi
+done
 grep -Fq 'RUN rm -f /bin/busybox /bin/sh /bin/ash /usr/bin/sh /usr/bin/ash' "$dockerfile"
 grep -Fxq "DHI_RUNTIME=$runtime" "$inputs"
 if grep -Eq '^(DHI_BUILD|DHI_RUNTIME|GO_BUILD)=.*@sha256:' "$inputs"; then

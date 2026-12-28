@@ -233,7 +233,29 @@ func configureFog(policyPath, address string) error {
 	return os.Rename(temporary.Name(), policyPath)
 }
 
-func command(svc service) *exec.Cmd {
+func agentTokenEnvironment(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read open-appsec enrollment secret: %w", err)
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" || strings.ContainsAny(token, " 	\r\n") {
+		return nil, fmt.Errorf("open-appsec enrollment secret is empty or malformed")
+	}
+	return []string{"AGENT_TOKEN=" + token}, nil
+}
+
+func withoutAgentToken(environment []string) []string {
+	filtered := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		if !strings.HasPrefix(entry, "AGENT_TOKEN=") {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+func command(svc service) (*exec.Cmd, error) {
 	args := append([]string(nil), svc.args...)
 	var env []string
 	if svc.vendor {
@@ -244,10 +266,17 @@ func command(svc service) *exec.Cmd {
 	} else {
 		env = []string{"LD_LIBRARY_PATH=/usr/lib:/lib:/usr/lib/cpnano:/opt/waf/openappsec-lib:/opt/waf/nginx-lib"}
 	}
+	if svc.name == "orchestration" {
+		tokenEnv, err := agentTokenEnvironment("/run/secrets/openappsec_agent_token")
+		if err != nil {
+			return nil, err
+		}
+		env = append(env, tokenEnv...)
+	}
 	cmd := exec.Command(svc.path, args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(withoutAgentToken(os.Environ()), env...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd
+	return cmd, nil
 }
 
 func waitForAgentDetails(ctx context.Context) error {
@@ -389,7 +418,10 @@ func superviseExporter(ctx context.Context, svc service) error {
 	backoff := time.Second
 	pidPath := filepath.Join(runDir, svc.name+".pid")
 	for {
-		child := command(svc)
+		child, err := command(svc)
+		if err != nil {
+			return err
+		}
 		if err := child.Start(); err != nil {
 			return fmt.Errorf("starting %s: %w", svc.name, err)
 		}
@@ -480,7 +512,10 @@ func supervise(ctx context.Context, bind string) error {
 			}
 			continue
 		}
-		child := command(svc)
+		child, err := command(svc)
+		if err != nil {
+			return err
+		}
 		if err := child.Start(); err != nil {
 			return fmt.Errorf("starting %s: %w", svc.name, err)
 		}

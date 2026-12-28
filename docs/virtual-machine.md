@@ -65,38 +65,52 @@ The Docker output must identify rootless security mode. `cloud-init status` must
 
 ## Runbook phase 3 — Prepare the rootless image deployment
 
-Build the exact custom image on the guest with a rootless daemon. For private Docker Hardened Images pulls, authenticate using the operator's read-only registry credentials without putting them in Git or the image:
-
-```bash
-cd /opt/waf
-sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker info
-sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" bash /opt/waf/scripts/image/build.sh waf openappsec-rootless-waf:deployment
-```
-
-Cloud-init creates an empty `/opt/waf` directory owned by `waf-runtime`. Keep it and populate it without giving the account write access to `/opt` itself:
+Prepare the repository and deployment files first. Cloud-init creates `/opt/waf` as the deployment root owned by `waf-runtime`. Keep source and operator files in their defined locations: image Dockerfiles and runtime code in `docker/`, image inputs in `config/image-build.env`, build helpers in `scripts/image/`, host provisioning in `scripts/vm/`, certificate operations in `scripts/certificates/`, and Compose plus runnable configuration examples in `examples/`. There is no Docker Bake/HCL entry point.
 
 ```bash
 sudo -u waf-runtime git clone --depth 1 https://github.com/djr747/openappsec-rootless-waf.git /home/waf-runtime/openappsec-rootless-waf
 sudo -u waf-runtime cp -a /home/waf-runtime/openappsec-rootless-waf/. /opt/waf/
 cd /opt/waf
-sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.config/waf
-sudo -u waf-runtime install -m 0600 examples/deployment/agent.env.example /home/waf-runtime/.config/waf/agent.env
-sudo -u waf-runtime install -m 0600 .env.example .env
-sudo -u waf-runtime install -d -m 0750 deployment/nginx/conf.d
+sudo -u waf-runtime install -m 0600 examples/deployment/.env.example /opt/waf/.env
+sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.config/waf/secrets
+sudo -u waf-runtime install -m 0600 examples/deployment/agent-token.example /home/waf-runtime/.config/waf/secrets/openappsec-agent-token
+sudo -u waf-runtime install -m 0600 examples/crowdsec/crowdsec-nginx-bouncer.conf.example /home/waf-runtime/.config/waf/secrets/crowdsec-nginx-bouncer.conf
+sudo -u waf-runtime install -d -m 0750 /opt/waf/deployment/nginx/conf.d
 sudo -u waf-runtime install -m 0644 examples/nginx/conf.d/00-shared.conf deployment/nginx/conf.d/
 sudo -u waf-runtime install -m 0644 examples/nginx/conf.d/10-app-one-tunneled.conf deployment/nginx/conf.d/
 sudo -u waf-runtime install -m 0644 examples/nginx/conf.d/20-app-two-direct.conf deployment/nginx/conf.d/
 ```
 
-The copied route files are private deployment configuration and are ignored by Git. Edit only those copies, replace all documentation-only names, backend aliases, and connector sources, and fill every required setting in `/opt/waf/.env` and `/home/waf-runtime/.config/waf/agent.env`. The latter file must contain a valid operator-issued one-time enrollment token before first startup. Enrolled state is persisted under the configured state directory. Never commit the token file or the state directory.
+Edit `/opt/waf/.env` to set guest addresses, the two pre-created rootless Docker network names, and all local paths. It is Compose interpolation only; Compose does not inject it into the container. The open-appsec token and CrowdSec LAPI key stay in separate mode-0600 files under `WAF_SECRET_ROOT`. Replace the example token with the one-time enrollment token in that file only. Edit the bouncer file with the operator-managed LAPI URL and bouncer key. Never paste either credential into `.env`, a command argument, or a tracked file.
 
-[`examples/deployment/compose.yaml`](../examples/deployment/compose.yaml) is the rootless deployment template: it runs the custom image as UID/GID 65532, read-only with all capabilities dropped, mounts policy, route configuration and certificates read-only, and uses a separate private management network for metrics. It binds only high host ports; low-port forwarding, if required, belongs to the operator-managed network boundary. Create the two external rootless Docker networks named in the private `.env` file. The application network must include each backend with the alias used by the corresponding `upstream` block. The management network must have an operator-defined subnet and the selected metrics address must be unique within it. Do not use an address or source range from this document as a live network setting.
+The route files are deployment copies and are ignored by Git. Edit only those copies, replace documentation-only hostnames, backend aliases, and connector source ranges, then verify each upstream exists on the application network. Keep `examples/appsec/local_policy.yaml` as the starting policy and mount it read-only; do not edit the tracked example for a deployment.
 
-Set the values in the private `.env` file: `WAF_BIND_ADDRESS` is the guest ingress interface address, `WAF_METRICS_ADDRESS` is assigned on the private management network, and `WAF_FOG_ADDRESS` is the supported Fog endpoint. The `WAF_AGENT_ENV_FILE` path must remain the private token file installed above.
+Build the WAF image from the reviewed inputs after configuring registry authentication for the rootless `waf-runtime` account:
 
-The rootless UID mapping means container UID 65532 maps to the first subordinate UID plus 65531. `scripts/vm/prepare-rootless-layout.sh` creates the state, certificate, and challenge-webroot directories and grants only that mapped UID access through POSIX ACLs. Set `WAF_SUBUID_START` to the subordinate range start shown for `waf-runtime` in `/etc/subuid` when running that layout script. The certificate deploy hook independently reads `/etc/subuid` for its effective runtime account and refuses a missing, duplicate, malformed, or undersized mapping; it cannot silently grant key access to a guessed host UID. Source `WAF_STATE_ROOT`, `WAF_CERT_ROOT`, and `WAF_ACME_WEBROOT` from the private `.env` file before running the layout script. Confirm the actual mapping with Docker's rootless UID/GID mapping documentation before changing it.[2]
+```bash
+cd /opt/waf
+sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" bash /opt/waf/scripts/image/build.sh waf openappsec-rootless-waf:deployment
+```
 
-Validate the rendered deployment before starting it:
+The script uses `docker build --pull` and the values in `config/image-build.env`. DHI and Go tags remain mutable versioned tags so routine rebuilds can pick up newly published base fixes. The NGINX source version/checksum and matching attachment revision are separately recorded in that external input file and passed to the build; review those against NGINX's stable release page and the attachment repository before updating them.
+
+Create the two external rootless Docker networks named in `.env`. The application network must include each backend with the alias used by its `upstream` block. The management network must have an operator-defined subnet and the selected metrics address must be unique within it. Do not use documentation addresses as live settings.
+
+The rootless UID mapping means container UID 65532 maps to the first subordinate UID plus 65531. Source only the local interpolation file, then run the layout helper after both private secret files exist:
+
+```bash
+cd /opt/waf
+set -a
+. ./.env
+set +a
+export WAF_SUBUID_START="$(awk -F: -v user=waf-runtime '$1 == user { print $2; exit }' /etc/subuid)"
+sudo --preserve-env=WAF_STATE_ROOT,WAF_CERT_ROOT,WAF_ACME_WEBROOT,WAF_SECRET_ROOT,WAF_AGENT_TOKEN_FILE,WAF_CROWDSEC_CONFIG_PATH,WAF_SUBUID_START,WAF_RUNTIME_USER bash scripts/vm/prepare-rootless-layout.sh
+getfacl -p "$WAF_SECRET_ROOT" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"
+```
+
+The helper creates the persistent state, certificate, challenge-webroot, and secret directories owned by `waf-runtime`, so the unprivileged certificate-renewal service can write its files. It then grants the host UID mapped from container UID 65532 traverse-only access to the secret directory and read-only ACL access to the two regular, non-symlink secret files. The example secrets are below `/home/waf-runtime/.config/waf/secrets`; the helper adds traverse-only ACL entries to each parent directory because the container's mapped host UID is not the `waf-runtime` account. It grants no directory-list permission to that mapped UID on those parents. Re-run the helper after rotating or replacing either file, because a new inode does not inherit the old file ACL. Confirm readability with the actual rootless daemon; do not make secrets world-readable.
+
+Validate and start the rendered deployment:
 
 ```bash
 cd /opt/waf
@@ -105,7 +119,7 @@ sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}} {{.HostConfig.IpcMode}}' waf
 ```
 
-The inspection must show UID/GID `65532:65532`, a read-only root filesystem, privileged mode `false`, and private IPC. Then confirm a real open-appsec Prevent event, the client-visible 403, origin absence, and the exported deny-counter increment using the integration procedures in `tests/e2e/`. A healthy container or successful metrics scrape alone does not prove inspection.
+The inspection must show UID/GID `65532:65532`, a read-only root filesystem, privileged mode `false`, and private IPC. Then confirm a real open-appsec Prevent event, client-visible 403, absence at the origin, a CrowdSec decision test, and exported deny-counter increment using `tests/e2e/` and `tests/crowdsec/`. A healthy container or successful metrics scrape alone does not prove inspection.
 
 Install the systemd user units and hook as the `waf-runtime` account, then enable the services after the private Compose environment and network exist:
 

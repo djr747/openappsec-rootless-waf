@@ -30,6 +30,43 @@ func TestVendorCommandPolicy(t *testing.T) {
 	}
 }
 
+func TestAgentTokenFileIsPassedOnlyAsOrchestrationEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-token")
+	if err := os.WriteFile(path, []byte("one-time-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := agentTokenEnvironment(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{"AGENT_TOKEN=one-time-token"}) {
+		t.Fatalf("agentTokenEnvironment() = %#v", got)
+	}
+}
+
+func TestAgentTokenFileRejectsMissingAndEmptyFiles(t *testing.T) {
+	for _, content := range []string{"", " \n	"} {
+		path := filepath.Join(t.TempDir(), "agent-token")
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := agentTokenEnvironment(path); err == nil {
+			t.Fatalf("agentTokenEnvironment(%q) accepted an empty token", content)
+		}
+	}
+	if _, err := agentTokenEnvironment(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("agentTokenEnvironment accepted a missing secret file")
+	}
+}
+
+func TestWithoutAgentTokenRemovesInheritedSecret(t *testing.T) {
+	got := withoutAgentToken([]string{"PATH=/bin", "AGENT_TOKEN=do-not-pass", "OTHER=value"})
+	want := []string{"PATH=/bin", "OTHER=value"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("withoutAgentToken() = %#v; want %#v", got, want)
+	}
+}
+
 func TestExcludePrometheusSelf(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registered.json")
 	input := `{"Registered Services":{"handler":{"Service name":"cp-nano-http-transaction-handler","Service port":12000},"cp-nano-prometheus":{"Service name":"cp-nano-prometheus","Service port":7465}}}`

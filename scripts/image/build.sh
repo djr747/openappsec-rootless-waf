@@ -30,21 +30,49 @@ set +a
 : "${GO_BUILD:?GO_BUILD is required in config/image-build.env}"
 args=(--build-arg "GO_BUILD=$GO_BUILD")
 if [[ $target == waf ]]; then
-    : "${OPENAPPSEC_SOURCE:?OPENAPPSEC_SOURCE is required in config/image-build.env}"
-    : "${DHI_BUILD:?DHI_BUILD is required in config/image-build.env}"
-    : "${DHI_RUNTIME:?DHI_RUNTIME is required in config/image-build.env}"
+    for name in OPENAPPSEC_SOURCE DHI_BUILD DHI_RUNTIME \
+        CROWDSEC_BOUNCER_VERSION CROWDSEC_LUA_VERSION \
+        LUA_RESTY_CORE_VERSION LUA_RESTY_LRUCACHE_VERSION \
+        NGX_LUA_MODULE_VERSION NGX_DEVEL_KIT_VERSION \
+        NGINX_VERSION NGINX_CHECKSUM ATTACHMENT_REVISION; do
+        [[ -n ${!name:-} ]] || {
+            printf '%s is required in config/image-build.env\n' "$name" >&2
+            exit 1
+        }
+    done
     args+=(
         --build-arg "OPENAPPSEC_SOURCE=$OPENAPPSEC_SOURCE"
         --build-arg "DHI_BUILD=$DHI_BUILD"
         --build-arg "DHI_RUNTIME=$DHI_RUNTIME"
         --build-arg "CROWDSEC_BOUNCER_VERSION=$CROWDSEC_BOUNCER_VERSION"
-        --build-arg "CROWDSEC_LUA_VERSION=$CROWDSEC_LUA_VERSION" \
-        --build-arg "LUA_RESTY_CORE_VERSION=$LUA_RESTY_CORE_VERSION" \
-        --build-arg "LUA_RESTY_LRUCACHE_VERSION=$LUA_RESTY_LRUCACHE_VERSION" \
-        --build-arg "NGX_LUA_MODULE_VERSION=$NGX_LUA_MODULE_VERSION" \
+        --build-arg "CROWDSEC_LUA_VERSION=$CROWDSEC_LUA_VERSION"
+        --build-arg "LUA_RESTY_CORE_VERSION=$LUA_RESTY_CORE_VERSION"
+        --build-arg "LUA_RESTY_LRUCACHE_VERSION=$LUA_RESTY_LRUCACHE_VERSION"
+        --build-arg "NGX_LUA_MODULE_VERSION=$NGX_LUA_MODULE_VERSION"
         --build-arg "NGX_DEVEL_KIT_VERSION=$NGX_DEVEL_KIT_VERSION"
+        --build-arg "NGINX_VERSION=$NGINX_VERSION"
+        --build-arg "NGINX_CHECKSUM=$NGINX_CHECKSUM"
+        --build-arg "ATTACHMENT_REVISION=$ATTACHMENT_REVISION"
     )
 fi
 
+attachment_context=()
+cleanup_context=''
+if [[ $target == waf ]]; then
+    scratch_root=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}
+    mkdir -p "$scratch_root"
+    cleanup_context=$(mktemp -d "$scratch_root/waf-build-context.XXXXXXXX")
+    trap 'rm -rf -- "$cleanup_context"' EXIT
+    mkdir -p "$cleanup_context/attachment"
+    source_repo="$cleanup_context/attachment-repo"
+    printf 'Checking out open-appsec attachment revision %s\n' "$ATTACHMENT_REVISION"
+    git clone --quiet --filter=blob:none --no-checkout \
+        https://github.com/openappsec/attachment.git "$source_repo"
+    git -C "$source_repo" switch --quiet --detach "$ATTACHMENT_REVISION"
+    git -C "$source_repo" archive "$ATTACHMENT_REVISION" | tar -x -C "$cleanup_context/attachment"
+    rm -rf -- "$source_repo"
+    attachment_context=(--build-context "attachment-source=$cleanup_context/attachment")
+fi
+
 docker build --pull --file "$repo_root/docker/$target/Dockerfile" \
-    --tag "$image" "${args[@]}" "$repo_root"
+    --tag "$image" "${args[@]}" "${attachment_context[@]}" "$repo_root"

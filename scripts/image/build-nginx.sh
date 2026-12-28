@@ -9,13 +9,15 @@ devel_kit_version=$5
 jobs=${BUILD_JOBS:-4}
 mkdir -p /build/nginx-src /build/attachment-src /build/lua-nginx-module /build/ngx_devel_kit \
     /output/etc/nginx /output/usr/sbin /output/usr/lib/nginx/modules /output/opt/waf/nginx-lib
-curl -fsSLo /build/nginx.tar.gz "https://nginx.org/download/nginx-$version.tar.gz"
+curl --retry 5 --retry-all-errors --retry-delay 2 -fsSLo /build/nginx.tar.gz "https://nginx.org/download/nginx-$version.tar.gz"
 printf '%s  /build/nginx.tar.gz\n' "$checksum" | sha256sum -c -
 tar -xzf /build/nginx.tar.gz -C /build/nginx-src --strip-components=1
-curl -fsSLo /build/attachment.tar.gz "https://codeload.github.com/openappsec/attachment/tar.gz/$revision"
-tar -xzf /build/attachment.tar.gz -C /build/attachment-src --strip-components=1
+test -d /build/attachment-src
+echo "Using open-appsec attachment revision $revision from the external build context"
+echo "Fetching lua-nginx-module $lua_module_version"
 curl -fsSLo /build/lua-nginx-module.tar.gz "https://codeload.github.com/openresty/lua-nginx-module/tar.gz/refs/tags/$lua_module_version"
 tar -xzf /build/lua-nginx-module.tar.gz -C /build/lua-nginx-module --strip-components=1
+echo "Fetching ngx_devel_kit $devel_kit_version"
 curl -fsSLo /build/ngx-devel-kit.tar.gz "https://codeload.github.com/vision5/ngx_devel_kit/tar.gz/refs/tags/$devel_kit_version"
 tar -xzf /build/ngx-devel-kit.tar.gz -C /build/ngx_devel_kit --strip-components=1
 patch -d /build/attachment-src -p1 < /attachment-drop-counter.patch

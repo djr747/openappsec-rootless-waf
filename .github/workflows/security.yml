@@ -48,14 +48,18 @@ jobs:
       - name: Fetch and patch the pinned attachment source for analysis
         if: matrix.language == 'cpp'
         run: |
-          revision=$(sed -n 's/^ARG ATTACHMENT_REVISION=//p' docker/waf/Dockerfile)
+          set -a
+          . config/image-build.env
+          set +a
+          revision=$ATTACHMENT_REVISION
           test -n "$revision"
+          source_repo="$RUNNER_TEMP/attachment-source-repo"
           mkdir -p security-sources/attachment
-          curl --fail --silent --show-error --location \
-            "https://codeload.github.com/openappsec/attachment/tar.gz/$revision" \
-            -o "$RUNNER_TEMP/attachment.tar.gz"
-          tar -xzf "$RUNNER_TEMP/attachment.tar.gz" \
-            -C security-sources/attachment --strip-components=1
+          git clone --quiet --filter=blob:none --no-checkout \
+            https://github.com/openappsec/attachment.git "$source_repo"
+          git -C "$source_repo" switch --quiet --detach "$revision"
+          git -C "$source_repo" archive "$revision" | tar -x -C security-sources/attachment
+          rm -rf -- "$source_repo"
           patch --batch --forward --fuzz=0 \
             -d security-sources/attachment -p1 < docker/waf/attachment-drop-counter.patch
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -92,14 +96,18 @@ jobs:
         run: test -n "$SNYK_TOKEN" || { echo 'SNYK_TOKEN repository secret is required for Snyk Code SAST.' >&2; exit 1; }
       - name: Fetch and patch the pinned attachment source
         run: |
-          revision=$(sed -n 's/^ARG ATTACHMENT_REVISION=//p' docker/waf/Dockerfile)
+          set -a
+          . config/image-build.env
+          set +a
+          revision=$ATTACHMENT_REVISION
           test -n "$revision"
+          source_repo="$RUNNER_TEMP/attachment-source-repo"
           mkdir -p "$RUNNER_TEMP/attachment"
-          curl --fail --silent --show-error --location \
-            "https://codeload.github.com/openappsec/attachment/tar.gz/$revision" \
-            -o "$RUNNER_TEMP/attachment.tar.gz"
-          tar -xzf "$RUNNER_TEMP/attachment.tar.gz" \
-            -C "$RUNNER_TEMP/attachment" --strip-components=1
+          git clone --quiet --filter=blob:none --no-checkout \
+            https://github.com/openappsec/attachment.git "$source_repo"
+          git -C "$source_repo" switch --quiet --detach "$revision"
+          git -C "$source_repo" archive "$revision" | tar -x -C "$RUNNER_TEMP/attachment"
+          rm -rf -- "$source_repo"
           patch --batch --forward --fuzz=0 \
             -d "$RUNNER_TEMP/attachment" -p1 < docker/waf/attachment-drop-counter.patch
       - uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0

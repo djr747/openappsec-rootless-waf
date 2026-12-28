@@ -14,8 +14,8 @@ services:
       autoPolicyLoad: "true"
       FOG_ADDRESS: ${WAF_FOG_ADDRESS:?Set the supported open-appsec Fog address}
       WAF_METRICS_BIND: ${WAF_METRICS_ADDRESS:?Set a private management-network address}:9465
-    env_file:
-      - ${WAF_AGENT_ENV_FILE:?Set the private open-appsec enrollment environment file}
+    secrets:
+      - openappsec_agent_token
     ports:
       - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18080:8080"
       - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18443:8443"
@@ -35,6 +35,10 @@ services:
       applications:
       management:
         ipv4_address: ${WAF_METRICS_ADDRESS:?Set a private management-network address}
+
+secrets:
+  openappsec_agent_token:
+    file: ${WAF_AGENT_TOKEN_FILE:?Set the protected open-appsec token file}
 
 networks:
   applications:

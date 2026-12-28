@@ -6,8 +6,8 @@ scratch_root=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}
 mkdir -p "$scratch_root"
 test_dir=$(mktemp -d "$scratch_root/waf-compose-test.XXXXXX")
 trap 'rm -rf "$test_dir"' EXIT
-: > "$test_dir/agent.env"
-chmod 0600 "$test_dir/agent.env"
+: > "$test_dir/agent-token"
+chmod 0600 "$test_dir/agent-token"
 : > "$test_dir/crowdsec-nginx-bouncer.conf"
 chmod 0600 "$test_dir/crowdsec-nginx-bouncer.conf"
 
@@ -21,7 +21,8 @@ config=$(WAF_IMAGE=openappsec-rootless-waf:test \
   WAF_CERT_ROOT="$test_dir/certs" \
   WAF_ACME_WEBROOT="$test_dir/webroot" \
   WAF_STATE_ROOT="$test_dir/state" \
-  WAF_AGENT_ENV_FILE="$test_dir/agent.env" \
+  WAF_SECRET_ROOT="$test_dir" \
+  WAF_AGENT_TOKEN_FILE="$test_dir/agent-token" \
   WAF_CROWDSEC_CONFIG_PATH="$test_dir/crowdsec-nginx-bouncer.conf" \
   docker compose --project-directory "$repo_root" \
     -f "$repo_root/examples/deployment/compose.yaml" config --format json)
@@ -37,6 +38,10 @@ assert "ALL" in waf["cap_drop"]
 assert "no-new-privileges:true" in waf["security_opt"]
 assert waf.get("privileged", False) is False
 assert waf.get("ipc") != "host"
+assert "env_file" not in waf
+assert "AGENT_TOKEN" not in waf.get("environment", {})
+assert any(secret["source"] == "openappsec_agent_token" for secret in waf["secrets"])
+assert compose["secrets"]["openappsec_agent_token"]["file"].endswith("/agent-token")
 assert waf["networks"]["management"]["ipv4_address"] == "198.51.100.20"
 assert {port["published"] for port in waf["ports"]} == {"18080", "18443"}
 mounts = {volume["target"]: volume for volume in waf["volumes"]}

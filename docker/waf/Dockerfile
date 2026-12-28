@@ -28,14 +28,15 @@ RUN --network=none gofmt -w *.go && GO111MODULE=off CGO_ENABLED=0 go test -v && 
     GO111MODULE=off CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /waf-runtime main.go metrics.go status.go nginx.go drop_bridge.go
 
 FROM ${DHI_BUILD} AS nginx-build
-ARG NGINX_VERSION=1.30.9
-ARG NGINX_CHECKSUM=ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039
-ARG ATTACHMENT_REVISION=4c88f6389e301fd1958b0448f0e0ce01888a20c5
+ARG NGINX_VERSION
+ARG NGINX_CHECKSUM
+ARG ATTACHMENT_REVISION
 ARG NGX_LUA_MODULE_VERSION
 ARG NGX_DEVEL_KIT_VERSION
 RUN apk add --no-cache build-base linux-headers pcre2-dev zlib-dev openssl-dev curl cmake ninja pkgconf brotli-dev libxml2-dev python3 patch luajit-dev
 COPY scripts/image/build-nginx.sh /build-nginx.sh
 COPY docker/waf/attachment-drop-counter.patch /attachment-drop-counter.patch
+COPY --from=attachment-source / /build/attachment-src/
 RUN sh /build-nginx.sh "$NGINX_VERSION" "$NGINX_CHECKSUM" "$ATTACHMENT_REVISION" "$NGX_LUA_MODULE_VERSION" "$NGX_DEVEL_KIT_VERSION"
 
 FROM ${DHI_BUILD} AS compat
