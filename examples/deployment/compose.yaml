@@ -22,8 +22,8 @@ services:
       - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18080:8080"
       - "${WAF_BIND_ADDRESS:?Set the VM ingress-interface address}:18443:8443"
     volumes:
-      - ./examples/nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./examples/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
+      - ${WAF_PROJECT_ROOT:?Set the private deployment root}/deployment/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ${WAF_PROJECT_ROOT:?Set the private deployment root}/deployment/appsec/local_policy.yaml:/ext/appsec/local_policy.yaml:ro
       # The manifest is desired state only; the image manages issuance and renewal.
       - ${WAF_ACME_CONFIG_PATH:?Set the private declarative ACME manifest}:/etc/waf/acme/certificates.json:ro
       - ${WAF_CROWDSEC_CONFIG_PATH:?Set the private CrowdSec bouncer configuration}:/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf:ro

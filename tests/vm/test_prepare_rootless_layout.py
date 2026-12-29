@@ -8,6 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts/vm/prepare-rootless-layout.sh"
 PATH_VARIABLES = (
+    "WAF_PROJECT_ROOT",
     "WAF_STATE_ROOT",
     "WAF_SECRET_ROOT",
     "WAF_ACME_CONFIG_PATH",
@@ -37,12 +38,20 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                 command.chmod(0o755)
 
             values = {
+                "WAF_PROJECT_ROOT": str(temp / "project"),
                 "WAF_STATE_ROOT": str(temp / "state"),
                 "WAF_SECRET_ROOT": str(temp / "secrets"),
                 "WAF_ACME_CONFIG_PATH": str(temp / "acme.json"),
                 "WAF_AGENT_TOKEN_FILE": str(temp / "token"),
                 "WAF_CROWDSEC_CONFIG_PATH": str(temp / "crowdsec.conf"),
             }
+            project = Path(values["WAF_PROJECT_ROOT"])
+            policy = project / "deployment/appsec/local_policy.yaml"
+            route_directory = project / "deployment/nginx/conf.d"
+            policy.parent.mkdir(parents=True, exist_ok=True)
+            route_directory.mkdir(parents=True, exist_ok=True)
+            policy.write_text("policy\n")
+            (route_directory / "00-shared.conf").write_text("events {}\n")
             for name in (
                 "WAF_ACME_CONFIG_PATH",
                 "WAF_AGENT_TOKEN_FILE",
@@ -105,6 +114,31 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
         for variable in PATH_VARIABLES:
             with self.subTest(variable=variable):
                 self.assert_rejected_before_mutation(variable, "{temp}/nested/../target")
+    def test_private_configuration_gets_mapped_uid_acl(self):
+        result, calls = self.run_layout({})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mapped_uid = 100000 + 65531
+        self.assertRegex(
+            calls,
+            rf"setfacl -m u:{mapped_uid}:r-- .*/deployment/appsec/local_policy.yaml",
+        )
+        self.assertRegex(
+            calls,
+            rf"setfacl -m u:{mapped_uid}:r-x .*/deployment/nginx/conf.d(?:\n|$)",
+        )
+        self.assertRegex(
+            calls,
+            rf"setfacl -m u:{mapped_uid}:r-- .*/deployment/nginx/conf.d/00-shared.conf",
+        )
+    def test_each_declared_secret_file_gets_parent_traverse_acl(self):
+        result, calls = self.run_layout({})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mapped_uid = 100000 + 65531
+        self.assertEqual(
+            calls.splitlines().count(f"setfacl -m u:{mapped_uid}:--x /"),
+            6,
+            calls,
+        )
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 fail() { printf 'layout preparation error: %s\n' "$*" >&2; exit 1; }
+: "${WAF_PROJECT_ROOT:?Set WAF_PROJECT_ROOT to the private deployment root.}"
 : "${WAF_STATE_ROOT:?Set WAF_STATE_ROOT to a private persistent state directory.}"
 : "${WAF_ACME_CONFIG_PATH:?Set WAF_ACME_CONFIG_PATH to the declarative ACME manifest.}"
 : "${WAF_SECRET_ROOT:?Set WAF_SECRET_ROOT to the private deployment secret directory.}"
@@ -20,9 +21,11 @@ require_normalized_absolute_path() {
     [[ $value != *'/./'* && $value != */. ]] || fail "$name must be normalized: current-directory component"
     [[ $value != *'/../'* && $value != */.. ]] || fail "$name must be normalized: parent-directory component"
 }
-for path_variable in WAF_STATE_ROOT WAF_SECRET_ROOT WAF_ACME_CONFIG_PATH WAF_AGENT_TOKEN_FILE WAF_CROWDSEC_CONFIG_PATH; do
+for path_variable in WAF_PROJECT_ROOT WAF_STATE_ROOT WAF_SECRET_ROOT WAF_ACME_CONFIG_PATH WAF_AGENT_TOKEN_FILE WAF_CROWDSEC_CONFIG_PATH; do
     require_normalized_absolute_path "$path_variable" "${!path_variable}"
 done
+[[ $WAF_PROJECT_ROOT != / && -d $WAF_PROJECT_ROOT && ! -L $WAF_PROJECT_ROOT ]] || \
+    fail 'WAF_PROJECT_ROOT must be an existing non-symlink deployment directory'
 
 runtime_user=${WAF_RUNTIME_USER:-waf-runtime}
 runtime_uid=$(id -u "$runtime_user") || fail "runtime account does not exist: $runtime_user"
@@ -30,6 +33,34 @@ runtime_gid=$(id -g "$runtime_user") || fail "runtime account has no primary gro
 command -v setfacl >/dev/null 2>&1 || fail 'setfacl is required (install the acl package)'
 
 mapped_uid=$((WAF_SUBUID_START + 65531))
+policy_file="$WAF_PROJECT_ROOT/deployment/appsec/local_policy.yaml"
+nginx_conf_dir="$WAF_PROJECT_ROOT/deployment/nginx/conf.d"
+[[ -f $policy_file && ! -L $policy_file ]] || \
+    fail "private policy must be an existing regular non-symlink file: $policy_file"
+[[ -d $nginx_conf_dir && ! -L $nginx_conf_dir ]] || \
+    fail "private NGINX configuration must be an existing non-symlink directory: $nginx_conf_dir"
+shopt -s nullglob
+route_files=("$nginx_conf_dir"/*.conf)
+shopt -u nullglob
+((${#route_files[@]} > 0)) || fail "private NGINX configuration contains no .conf files: $nginx_conf_dir"
+for declared_file in \
+    "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH" \
+    "$policy_file" "${route_files[@]}"; do
+    [[ -f $declared_file && ! -L $declared_file ]] || \
+        fail "declared file must be an existing regular non-symlink file: $declared_file"
+done
+
+grant_traverse_parents() {
+    local path=$1
+    local parent
+    parent=$(dirname -- "$path")
+    while :; do
+        setfacl -m "u:${mapped_uid}:--x" "$parent"
+        [[ $parent == / ]] && break
+        parent=$(dirname -- "$parent")
+    done
+}
+
 for directory in "$WAF_STATE_ROOT/data" "$WAF_STATE_ROOT/logs" "$WAF_SECRET_ROOT"; do
     install -d -o "$runtime_uid" -g "$runtime_gid" -m 0700 "$directory"
 done
@@ -38,18 +69,20 @@ for directory in "$WAF_STATE_ROOT/data" "$WAF_STATE_ROOT/logs"; do
 done
 # The rootless host UID mapped to container UID 65532 must traverse every
 # parent directory, but it does not need directory-list permission there.
-secret_parent=$(dirname -- "$WAF_SECRET_ROOT")
-while :; do
-    setfacl -m "u:${mapped_uid}:--x" "$secret_parent"
-    [[ $secret_parent == / ]] && break
-    secret_parent=$(dirname -- "$secret_parent")
-done
-# Local Compose bind-mounted files. Grant the remapped container identity
-# traverse-only access to the directory and read-only access to the declared
-# manifest and two secret files; do not make them world-readable.
+grant_traverse_parents "$WAF_SECRET_ROOT"
 setfacl -m "u:${mapped_uid}:--x" "$WAF_SECRET_ROOT"
 for declared_file in "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"; do
-    [[ -f $declared_file && ! -L $declared_file ]] || fail "declared file must be an existing regular non-symlink file: $declared_file"
+    grant_traverse_parents "$declared_file"
+    setfacl -m "u:${mapped_uid}:r--" "$declared_file"
+done
+
+# Compose bind-mounts the private policy and NGINX routes. Grant traverse-only
+# access to their parents, read/traverse access to the route directory, and
+# read-only access to each file; never make private configuration world-readable.
+grant_traverse_parents "$policy_file"
+grant_traverse_parents "$nginx_conf_dir"
+setfacl -m "u:${mapped_uid}:r-x" "$nginx_conf_dir"
+for declared_file in "$policy_file" "${route_files[@]}"; do
     setfacl -m "u:${mapped_uid}:r--" "$declared_file"
 done
 printf 'Rootless bind-mount paths prepared for container UID 65532 (mapped host UID %s).\n' "$mapped_uid"

@@ -14,7 +14,8 @@ printf '%s\n' '{"version":1,"email":"ops@example.test","server":"letsencrypt","a
 chmod 0600 "$test_dir/certificates.json"
 
 cd "$repo_root"
-config=$(WAF_IMAGE=openappsec-rootless-waf:test \
+config=$(WAF_PROJECT_ROOT="$repo_root" \
+  WAF_IMAGE=openappsec-rootless-waf:test \
   WAF_FOG_ADDRESS=https://fog.example.test \
   WAF_BIND_ADDRESS=192.0.2.20 \
   WAF_METRICS_ADDRESS=198.51.100.20 \
@@ -55,8 +56,10 @@ for target in ("/etc/nginx/conf.d", "/ext/appsec/local_policy.yaml", "/etc/waf/a
     assert mounts[target]["read_only"] is True, target
 assert mounts["/etc/waf/acme/certificates.json"]["source"].endswith("/certificates.json")
 assert waf["environment"]["WAF_ACME_REQUIRED"] == "true"
-assert mounts["/etc/nginx/conf.d"]["source"] == str(repo_root / "examples/nginx/conf.d")
+assert mounts["/etc/nginx/conf.d"]["source"] == str(repo_root / "deployment/nginx/conf.d")
+assert mounts["/ext/appsec/local_policy.yaml"]["source"] == str(repo_root / "deployment/appsec/local_policy.yaml")
 assert (repo_root / "examples/nginx/conf.d").is_dir()
+assert (repo_root / "examples/appsec/local_policy.yaml").is_file()
 for target in ("/var/lib/waf/acme", "/var/lib/acme-webroot"):
     assert mounts[target]["type"] == "volume", target
     assert not mounts[target].get("read_only", False), target
@@ -68,6 +71,7 @@ tmpfs_targets = {
 assert "/etc/waf/certs" in tmpfs_targets
 assert {"waf_acme_state", "waf_acme_webroot"} <= set(compose.get("volumes", {}))
 compose_text = (repo_root / "examples/deployment/compose.yaml").read_text()
+assert "WAF_PROJECT_ROOT" in compose_text
 assert "WAF_CERT_ROOT" not in compose_text
 assert "WAF_ACME_WEBROOT" not in compose_text
 assert "Certbot" not in compose_text

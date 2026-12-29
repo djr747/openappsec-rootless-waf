@@ -6,14 +6,14 @@ The selected KVM reference guest is Debian 13 with a hardened cloud-init baselin
 
 ## What is implemented
 
-- A maintained shell-free WAF image on DHI Alpine 3.24 runtime, distinct from DHI build stages, with UID/GID 65532. The build pulls the mutable versioned tags so base-image fixes flow into normal rebuilds. CI checks the exact built image under a rootless Docker daemon, with no host IPC or privileged mode.
-- Credential-free end-to-end policy enforcement using the real open-appsec processes and attachment, with only the external Fog endpoint mocked. CI checks the Prevent event, 403, origin absence, allowed traffic, and the private deny metric.
-- Two generic, independently configured NGINX routes: one tunnel-facing and one direct-facing, with separate upstreams. Examples include WebSocket forwarding, keepalive, request-size and rate/connection limits, TLS configuration, safe HTTP handling, and a long-lived unbuffered event route. CI runs `nginx -t` against the exact custom image.
+- A maintained shell-free WAF image on DHI Alpine 3.24 runtime, distinct from DHI build stages, with UID/GID 65532. The build pulls the mutable versioned tags so base-image fixes flow into normal rebuilds. CI is configured to check the exact built image under a rootless Docker daemon, with no host IPC or privileged mode.
+- Credential-free end-to-end policy enforcement using the real open-appsec processes and attachment, with only the external Fog endpoint mocked. The CI E2E is configured to check the Prevent event, 403, origin absence, allowed traffic, and the private deny metric.
+- Two generic, independently configured NGINX routes: one tunnel-facing and one direct-facing, with separate upstreams. Examples include WebSocket forwarding, keepalive, request-size and rate/connection limits, TLS configuration, safe HTTP handling, and a long-lived unbuffered event route. CI is configured to run `nginx -t` against the exact custom image.
 - A KVM/libvirt guest build script and Debian 13 cloud-init hardening configuration, plus a rootless Compose deployment template.
-- In-image, declarative ACME certificate management with a checksum-pinned native client. HTTP-01 and DNS-01 use container-managed persistent state; renewal validates NGINX and gracefully reloads without a container restart. Unit tests use a fake executor; isolated Pebble issuance and persistent-state reuse are recorded separately in the acceptance ledger.
-- Separate CI and security workflows for runtime, image, UI, CodeQL, Snyk Code, Snyk Container, SBOM, and fix-aware container CVE gate behavior.
+- In-image, declarative ACME certificate management with a checksum-pinned native client. HTTP-01 and DNS-01 use container-managed persistent state; renewal validates NGINX and gracefully reloads without a container restart. Unit tests use a fake executor; the 2026-12-28 exact-image local run also verified native-client and real-manager Pebble issuance and persistent-state reuse. A full container restart and an actual NGINX renewal reload remain separate acceptance gaps.
+- Separate CI, security, and release workflows for runtime, image, UI, CodeQL, Snyk Code, Snyk Container, SBOM, fix-aware container CVE gate behavior, and release readiness.
 
-The complete requirements and current acceptance evidence are in [docs/requirements.md](docs/requirements.md). The local open-appsec policy example is [`examples/appsec/local_policy.yaml`](examples/appsec/local_policy.yaml); Compose mounts it read-only. It demonstrates an explicit `prevent-learn` mode and a 403 response. Review and adapt it before production use; example policy is not proof of enforcement. Advanced NGINX routes live in [`examples/nginx/conf.d`](examples/nginx/conf.d/).
+The complete requirements and current acceptance evidence are in [docs/requirements.md](docs/requirements.md). The local open-appsec policy example is [`examples/appsec/local_policy.yaml`](examples/appsec/local_policy.yaml); copy it to `deployment/appsec/local_policy.yaml`, which Compose mounts read-only. It demonstrates an explicit `prevent-learn` mode and a 403 response. Review and adapt the private copy before production use; example policy is not proof of enforcement. Advanced NGINX routes live in [`examples/nginx/conf.d`](examples/nginx/conf.d/) and are copied to the private `deployment/nginx/conf.d` directory for deployment.
 
 ## Build and verify locally
 
@@ -71,6 +71,10 @@ The diagram describes the repository's target wiring. The examples are sanitized
 - A successful HTTP response, healthy NGINX process, or successful metrics scrape alone does not prove WAF enforcement.
 - The guest's cloud-init rules are a baseline. Operators must validate the actual guest after boot and configure the isolated KVM network at the hypervisor boundary.
 - Public repository examples must stay generic. Do not add personal addresses, hostnames, VLANs, service identities, DNS records, or credentials.
+
+## Release automation
+
+`VERSION` is the release version source, `CHANGELOG.md` contains the release notes, and `docs/RELEASE.md` documents the release procedure. `scripts/release.py` validates those inputs, while `.github/workflows/release.yml` builds and scans an exact candidate before publishing multi-architecture images and creating the GitHub release. CI and security workflows do not publish the production image. A release scan does not replace the CI exact-image E2E and NGINX checks; see the release guide before triggering a release.
 
 ## License
 

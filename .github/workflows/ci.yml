@@ -14,6 +14,57 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  release-readiness:
+    name: Release readiness
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release inputs when VERSION changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          git fetch --no-tags --quiet origin "$BASE_REF"
+          if [ ! -f VERSION ]; then
+            if git cat-file -e "origin/$BASE_REF:VERSION" 2>/dev/null; then
+              echo "::error::VERSION was removed; restore it before merging"
+              exit 1
+            fi
+            echo "VERSION is absent on both branches; this is not a release pull request."
+            exit 0
+          fi
+          VERSION="$(python3 -c 'from pathlib import Path; print(Path("VERSION").read_text().strip())')"
+          BASE_VERSION=""
+          if git cat-file -e "origin/$BASE_REF:VERSION" 2>/dev/null; then
+            BASE_VERSION="$(git show "origin/$BASE_REF:VERSION" | python3 -c 'import sys; print(sys.stdin.read().strip())')"
+          fi
+          if [ -n "$BASE_VERSION" ] && [ "$BASE_VERSION" = "$VERSION" ]; then
+            echo "VERSION is unchanged from $BASE_REF (v$VERSION); this is not a release pull request."
+            exit 0
+          fi
+          python3 scripts/release.py validate --version-file VERSION --changelog CHANGELOG.md --expected-version "$VERSION"
+          if ! remote_tag="$(git ls-remote --tags origin "refs/tags/v$VERSION")"; then
+            echo "::error::Could not inspect remote tag v$VERSION"
+            exit 1
+          fi
+          if [ -n "$remote_tag" ]; then
+            if gh release view "v$VERSION" --repo "$REPO" >/dev/null 2>&1; then
+              echo "v$VERSION is already tagged and published: merging this pull request will be a no-op for releasing." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::Tag v$VERSION exists but has no published release; complete it via workflow_dispatch on the Release workflow"
+            exit 1
+          fi
+          echo "Release inputs valid for v$VERSION: SemVer, unique non-empty changelog section, and no existing tag." >> "$GITHUB_STEP_SUMMARY"
+
   runtime-tests:
     name: Runtime unit tests and vet
     runs-on: ubuntu-24.04
@@ -93,6 +144,7 @@ jobs:
         with:
           version: v29.10.2
           rootless: true
+          set-host: true
       - name: Build and test the read-only status UI
         env:
           STATUS_UI_TEST_IMAGE: openappsec-rootless-waf-status:ci
@@ -121,6 +173,7 @@ jobs:
         with:
           version: v29.10.2
           rootless: true
+          set-host: true
       - name: Log in to Docker Hardened Images
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -168,6 +221,7 @@ jobs:
         with:
           version: v29.10.2
           rootless: true
+          set-host: true
       - name: Load the exact image built by CI
         run: docker load -i "$RUNNER_TEMP/waf-image.tar"
       - name: Verify real open-appsec enforcement and metrics

@@ -112,27 +112,44 @@ jobs:
             -d "$RUNNER_TEMP/attachment" -p1 < docker/waf/attachment-drop-counter.patch
       - uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
       - name: Scan repository source with Snyk Code
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        id: snyk_code_repository
+        # Run both scans for evidence; the final validation keeps failures red.
+        continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
+          set +e
           # Snyk Code only: do not add `snyk test` here; it is a separate product.
-          # Associate the public repository so the scan is not a private test.
-          snyk code test . --org=djr747 --severity-threshold=high \
-            --remote-repo-url=${{ github.server_url }}/${{ github.repository }} \
-            --sarif-file-output=snyk-code-repository.sarif \
-            --json-file-output=snyk-code-repository.json
+          # Use the public Git URL for association; verify billing on Snyk's usage page.
+          snyk code test . --org=djr747 --severity-threshold=high --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --sarif-file-output=snyk-code-repository.sarif --json-file-output=snyk-code-repository.json
+          status=$?
+          echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
       - name: Scan pinned attachment source with Snyk Code
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        id: snyk_code_attachment
+        continue-on-error: true
         working-directory: ${{ runner.temp }}/attachment
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
+          set +e
           # This source comes from the public attachment repository, not this repo.
-          snyk code test . --org=djr747 --severity-threshold=high \
-            --remote-repo-url=https://github.com/openappsec/attachment \
-            --sarif-file-output="$RUNNER_TEMP/snyk-code-attachment.sarif" \
-            --json-file-output="$RUNNER_TEMP/snyk-code-attachment.json"
+          snyk code test . --org=djr747 --severity-threshold=high --remote-repo-url=https://github.com/openappsec/attachment --sarif-file-output="$RUNNER_TEMP/snyk-code-attachment.sarif" --json-file-output="$RUNNER_TEMP/snyk-code-attachment.json"
+          status=$?
+          echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Validate Snyk Code scan execution
+        if: always()
+        env:
+          REPOSITORY_EXIT_CODE: ${{ steps.snyk_code_repository.outputs.exit-code }}
+          ATTACHMENT_EXIT_CODE: ${{ steps.snyk_code_attachment.outputs.exit-code }}
+        run: |
+          for status in "$REPOSITORY_EXIT_CODE" "$ATTACHMENT_EXIT_CODE"; do
+            if [ "$status" != "0" ]; then
+              echo "::error::Snyk Code scan did not complete cleanly (exit $status); findings and execution errors both require remediation."
+              exit 1
+            fi
+          done
       - name: Upload Snyk Code SARIF
         if: always() && hashFiles('snyk-code-repository.sarif') != ''
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -180,6 +197,7 @@ jobs:
         with:
           version: v29.10.2
           rootless: true
+          set-host: true
       - name: Log in to Docker Hardened Images
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -230,18 +248,30 @@ jobs:
       # Match snyk/actions/docker: `snyk test --docker` supports
       # --remote-repo-url, while `snyk container test` does not.
       - name: Scan the built image with Snyk Container
+        id: container_scan
+        # Keep going so reports and the fix-aware gate can explain the result.
         continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: >-
-          snyk test
-          --org=djr747
-          --remote-repo-url=${{ github.server_url }}/${{ github.repository }}
-          --file=docker/waf/Dockerfile
-          --severity-threshold=low
-          --json-file-output=snyk-container.json
-          --sarif-file-output=snyk-container.sarif
-          --docker "openappsec-rootless-waf:${GITHUB_SHA}"
+        run: |
+          set +e
+          # Snyk exit 1 means findings; execution errors are rejected below.
+          snyk test --org=djr747 --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --file=docker/waf/Dockerfile --severity-threshold=low --json-file-output=snyk-container.json --sarif-file-output=snyk-container.sarif --docker "openappsec-rootless-waf:${GITHUB_SHA}"
+          status=$?
+          echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Validate Snyk scan execution
+        if: always()
+        env:
+          SCAN_EXIT_CODE: ${{ steps.container_scan.outputs.exit-code }}
+        run: |
+          case "$SCAN_EXIT_CODE" in
+            0|1) ;;
+            *)
+              echo "::error::Snyk scan did not complete successfully (exit $SCAN_EXIT_CODE); expected 0 (clean) or 1 (findings)."
+              exit 1
+              ;;
+          esac
       - name: Upload Snyk container reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

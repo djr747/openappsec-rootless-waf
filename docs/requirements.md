@@ -15,7 +15,9 @@ one or more web applications; it is not a single-application image. This target
 combines NGINX, the real open-appsec behavioral/ML WAF and attachment, CrowdSec
 proxy-layer IP reputation, and in-image declarative automated TLS management. CrowdSec is
 required at the NGINX remediation layer; the real bouncer and exact-image
-acceptance test are implemented and pass hosted CI. KVM is required, not LXC. Debian 13 is the
+acceptance test are implemented. The historical hosted E2E result is cited
+below; later workflow changes require a new hosted run. KVM is required, not
+LXC. Debian 13 is the
 repository's reproducible reference guest baseline, selected for its official
 cloud image and cloud-init support; it is not represented as universally more
 secure than other operating systems. The host operating system and the VM are
@@ -58,8 +60,9 @@ being proxied. Examples use values such as `app-one.example.test` and
   upstream applications. Adding a route is a configuration change, not an image
   rebuild. Every public application route must use `proxy_pass` to a real
   backend; static-only or `return`-only locations are not WAF-protected.
-- Keep route configuration declarative in version-controlled files. Each route
-  explicitly declares whether it is tunnel-facing or direct-facing. Tunnel
+- Keep route configuration declarative. Version-controlled examples are the
+  reviewed templates; each deployment copies them to ignored private paths under
+  `deployment/` and validates those copies. Each route explicitly declares whether it is tunnel-facing or direct-facing. Tunnel
   routes may use the configured forwarded-client-IP header only from explicitly
   trusted connector sources. Direct routes use the transport source address and
   must not trust tunnel headers.
@@ -141,7 +144,10 @@ being proxied. Examples use values such as `app-one.example.test` and
   decisions into a host firewall or router. The real NGINX bouncer, external
   LAPI fixture, Compose secret mount, and rootless exact-image acceptance test
   are implemented; the exact-image hosted E2E passed on commit
-  `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e`.
+  `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e` in
+  [CI run 52151987688](https://github.com/djr747/openappsec-rootless-waf/actions/runs/52151987688),
+  job `WAF enforcement and metrics integration tests`. This is historical
+  evidence for that commit, not validation of later uncommitted changes.
 - Preserve real-client attribution for declared tunnel routes and do not trust
   forwarded headers on direct routes.
 
@@ -176,9 +182,10 @@ being proxied. Examples use values such as `app-one.example.test` and
   request still reaches the origin. Test behavioral classification and
   long-lived streaming separately from the explicit-deny control.
 - Run CodeQL for Go and C/C++, Snyk Code for source, and Snyk Container against
-  the exact custom image. Generate and upload SPDX and CycloneDX SBOMs for that
-  image before the final CVE gate. Do not use Trivy or suppress, downgrade,
-  exclude, or baseline security findings.
+  the exact custom image through the same action-managed rootless Docker socket
+  used for the build and `docker save`. Generate and upload SPDX and CycloneDX
+  SBOMs from that saved archive before the final CVE gate. Do not use Trivy or
+  suppress, downgrade, exclude, or baseline security findings.
 - Fail closed on missing, empty, malformed, or unsuccessful scan reports and on
   fixable high/critical findings. Keep unfixable findings visible in reports
   and summaries.
@@ -190,21 +197,31 @@ being proxied. Examples use values such as `app-one.example.test` and
 Status is based on artifacts and checks currently present in this repository,
 not on intended future work.
 
+Local exact-image run (2026-12-28): the current working tree was built as
+`openappsec-rootless-waf:acceptance` with image ID
+`sha256:b5dff2d3252a3c6e36a202230b2ebfc9ca4b3c5db1e547dcfad494392652bf38`.
+The build, NGINX validation, open-appsec E2E, CrowdSec E2E, and isolated Pebble
+manager checks below were executed against that image through a dedicated
+rootless Docker socket. These are local results for the uncommitted working
+tree, not a hosted CI result.
+
 | Area | Acceptance evidence required | Repository status |
 |---|---|---|
-| Custom image, non-root identity, shell-free runtime | Image inspection and observed process-UID checks | Implemented and exercised in CI |
-| Real open-appsec enforcement and deny metric | Real handler event, 403, origin absence, exported deny-counter change | Exercised by custom-image CI E2E |
+| Custom image, non-root identity, shell-free runtime | Image inspection and observed process-UID checks | Implemented; the local exact-image run verified UID/GID 65532:65532, a read-only rootfs, dropped capabilities, no-new-privileges, and a shell-free runtime. A hosted run for the current uncommitted changes is still required |
+| Real open-appsec enforcement and deny metric | Real handler event, 403, origin absence, exported deny-counter change | Implemented; the local exact-image E2E passed the real handler, allowed/denied proxy paths, origin-absence, and private deny-metric checks. A hosted run for the current uncommitted changes is still required |
 | Full metrics and inspection-loss signals | Request volume, latency, prevent and detect-only signals, and reliable inspection-loss gauge | Not complete: the custom exporter currently exposes the deny counter and process/prerequisite gauges only; traffic, latency, and detect-only are not accepted signals |
 | Central policy and advanced model | Documented production-mode path, tested without making it a credentialed CI dependency | Production integration and acceptance are not complete; CI is intentionally credential-free |
-| Multi-host and multi-upstream NGINX routing | At least two hosts/backends, config validation, route-level E2E | Two independent host/upstream examples are present and syntax-tested against the custom image; route-level E2E is still missing |
-| Advanced NGINX profiles | Streaming, WebSocket, TLS, limits, keepalive, route trust examples validated against image | Examples are present and syntax-tested; streaming and client-attribution behavior are not yet exercised end to end |
+| Multi-host and multi-upstream NGINX routing | At least two hosts/backends, config validation, route-level E2E | Two independent host/upstream examples are present; the local exact-image `nginx -t` validation passed. The open-appsec E2E exercised a real proxy route, but the two example host/upstream routes still need route-level E2E; a hosted run for the current uncommitted changes is also required |
+| Advanced NGINX profiles | Streaming, WebSocket, TLS, limits, keepalive, route trust examples validated against image | Examples are present; the local exact-image syntax validation passed. Streaming and client-attribution behavior are not yet exercised end to end, and a hosted run for the current uncommitted changes is still required |
 | Guest OS selection and KVM provisioning | Threat-model rationale, reproducible guest build, and security-state checks | Debian 13 is selected as a reproducible reference baseline; cloud-init/KVM build artifacts and unit tests exist, but no guest boot/hardening run has been verified |
 | KVM DMZ network attachment | Hypervisor-neutral guidance and verified guest attachment | The script requires an existing operator-selected libvirt network and does not modify it; live network attachment is not verified |
-| Certificate issuance/renewal | In-image declarative DNS-01 and HTTP-01 issuer, persistent restart state, certificate/key checks, NGINX validate-before-reload, and rollback | Go manager regression tests cover manifest parsing, restart restoration, bootstrap issuance, promotion, argument construction, and rollback. The exact image builds and contains native `lego` 5.10.3. An isolated Pebble run exercised real native-client and manager issuance, persistent-state reuse after live-state reset, and no reload for an up-to-date renewal. Production-provider DNS/HTTP edge validation, a full container restart, and an actual NGINX renewal reload remain unverified. |
-| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | Exact-image rootless CrowdSec enforcement E2E passed in hosted CI on `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e`. Production LAPI connectivity and operator-specific trust settings remain deployment validation. |
+| Certificate issuance/renewal | In-image declarative DNS-01 and HTTP-01 issuer, persistent restart state, certificate/key checks, NGINX validate-before-reload, and rollback | Go manager regression tests cover manifest parsing, restart restoration, bootstrap issuance, promotion, argument construction, and rollback. The local exact-image run verified native `lego` 5.10.3 and real-manager Pebble issuance, persistent-state reuse after live-state reset, and no reload for an up-to-date renewal. The manager test stubbed NGINX reload; production-provider DNS/HTTP edge validation, a full container restart, and an actual NGINX renewal reload remain unverified. |
+| CrowdSec proxy-layer IP reputation | Real NGINX bouncer, operator-managed LAPI, ban→403 before origin, allowed-IP reaches origin, trusted-tunnel and spoofed-header cases | The local exact-image rootless CrowdSec E2E passed ban→403 before origin, allowed-client forwarding, and untrusted forwarded-header rejection. The historical hosted run 52151987688 on commit `666d037b155452667de490f2018e23f09c030218fe6cca48f2e05855a7b5924e` remains scoped to that commit. Production LAPI connectivity and operator-specific trust settings remain deployment validation. |
 | Tunnel route declaration and real-IP trust | Config-defined route class and positive/negative trust tests | Tunnel and direct route examples declare separate trust rules; positive/negative source-attribution E2E remains missing |
 | Recovery, update, backup, rollback | Documented and exercised VM lifecycle procedures | Update and recovery guidance is documented; encrypted backup/restore and live rollback drills remain unaccepted |
-| Security workflows and fix-aware Snyk gate | Exact-image reports, SBOMs, source analysis, gate behavior tests | Configured and CI-verified; see [CI and security scanning](ci-security.md) |
+| Security workflows and fix-aware Snyk gate | Exact-image reports, SBOMs, source analysis, gate behavior tests | Configured locally with workflow and gate regression coverage; hosted CI must verify the current workflow change before this is accepted |
+| Release automation | Version/changelog validation, exact-candidate SBOM and Snyk gate, multi-architecture publish, and GitHub release | Release workflow and local regression tests are present; no hosted release has been performed, so publishing is not accepted yet |
+| Scheduled base/component rebuilds | Scheduled rebuild, exact-image scan, and promotion only after the required checks | Not complete: the nightly security schedule runs scans only; no scheduled rebuild/promotion job is implemented |
 
 ## 9. Documentation and evidence rules
 

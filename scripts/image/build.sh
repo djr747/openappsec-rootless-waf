@@ -91,5 +91,42 @@ if [[ $target == waf ]]; then
     attachment_context=(--build-context "attachment-source=$cleanup_context/attachment")
 fi
 
-docker build --pull --file "$repo_root/docker/$target/Dockerfile" \
-    --tag "$image" "${args[@]}" "${attachment_context[@]}" "$repo_root"
+# Buildx is opt-in for release publishing. The default path remains the
+# existing single-image docker build used by local development and CI.
+build=(docker build --pull)
+if [[ ${DOCKER_BUILDX:-0} == 1 ]]; then
+    [[ -n ${DOCKER_PLATFORMS:-} ]] || {
+        printf 'DOCKER_PLATFORMS is required when DOCKER_BUILDX=1\n' >&2
+        exit 2
+    }
+    case ${DOCKER_PUSH:-0} in
+        0|1) ;;
+        *) printf 'DOCKER_PUSH must be 0 or 1\n' >&2; exit 2 ;;
+    esac
+    build=(docker buildx build --pull --platform "$DOCKER_PLATFORMS")
+    if [[ ${DOCKER_PUSH:-0} == 1 ]]; then
+        build+=(--push --provenance=true)
+    else
+        build+=(--load)
+    fi
+    if [[ -n ${DOCKER_METADATA_FILE:-} ]]; then
+        build+=(--metadata-file "$DOCKER_METADATA_FILE")
+    fi
+elif [[ -n ${DOCKER_METADATA_FILE:-} ]]; then
+    printf 'DOCKER_METADATA_FILE requires DOCKER_BUILDX=1\n' >&2
+    exit 2
+fi
+
+tags=()
+if [[ -n ${DOCKER_TAGS:-} ]]; then
+    read -r -a tags <<< "$DOCKER_TAGS"
+else
+    tags=("$image")
+fi
+for tag in "${tags[@]}"; do
+    [[ -n $tag ]] || { printf 'Image tags must not be empty\n' >&2; exit 2; }
+    build+=(--tag "$tag")
+done
+
+"${build[@]}" --file "$repo_root/docker/$target/Dockerfile" \
+    "${args[@]}" "${attachment_context[@]}" "$repo_root"
