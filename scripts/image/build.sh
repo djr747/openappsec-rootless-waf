@@ -103,6 +103,10 @@ if [[ ${DOCKER_BUILDX:-0} == 1 ]]; then
         0|1) ;;
         *) printf 'DOCKER_PUSH must be 0 or 1\n' >&2; exit 2 ;;
     esac
+    if [[ ${DOCKER_PUSH:-0} == 0 && "$DOCKER_PLATFORMS" == *,* ]]; then
+        printf 'DOCKER_PUSH=0 cannot be used with multi-platform builds (--load does not support manifest lists)\n' >&2
+        exit 2
+    fi
     build=(docker buildx build --pull --platform "$DOCKER_PLATFORMS")
     if [[ ${DOCKER_PUSH:-0} == 1 ]]; then
         build+=(--push --provenance=true)

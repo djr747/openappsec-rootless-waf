@@ -30,6 +30,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify manual dispatch is from main
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -Eeuo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Manual releases must be dispatched from the main branch"
+            exit 1
+          fi
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release commit is not reachable from origin/main"
+            exit 1
+          fi
       - name: Compare VERSION across the complete push range
         id: check
         env:
@@ -319,10 +332,14 @@ jobs:
           fi
       - name: Build and push the multi-architecture release image
         id: build
+        # NOTE: The published image is rebuilt with --pull, which may fetch updated base image layers.
+        # The candidate scan in build-and-scan-candidate provides assurance for the build process and
+        # base image layers at scan time. If base tags are updated between candidate scan and publish,
+        # the published image may differ. This is a known limitation of the release workflow.
         env:
           DOCKER_BUILDX: '1'
           DOCKER_PUSH: '1'
-          DOCKER_PLATFORMS: linux/amd64,linux/arm64
+          DOCKER_PLATFORMS: linux/amd64
           DOCKER_METADATA_FILE: ${{ runner.temp }}/build-metadata.json
         run: |
           set -Eeuo pipefail
@@ -330,9 +347,9 @@ jobs:
           remainder="${VERSION_NUMBER#*.}"
           minor="${remainder%%.*}"
           image="$REGISTRY_IMAGE:$VERSION_NUMBER"
-          tags="$image $REGISTRY_IMAGE:$major.$minor $REGISTRY_IMAGE:$major"
+          tags="$image"
           if [[ "$VERSION_NUMBER" != *-* ]]; then
-            tags="$tags $REGISTRY_IMAGE:latest"
+            tags="$tags $REGISTRY_IMAGE:$major.$minor $REGISTRY_IMAGE:$major $REGISTRY_IMAGE:latest"
           fi
           export DOCKER_TAGS="$tags"
           bash scripts/image/build.sh waf "$image"
@@ -358,7 +375,7 @@ jobs:
             printf '```bash\n'
             printf 'docker pull %s:%s\n' "$REGISTRY_IMAGE" "$VERSION_NUMBER"
             printf '```\n\n'
-            printf 'Architectures: linux/amd64, linux/arm64.\n'
+            printf 'Architectures: linux/amd64.\n'
             printf 'Image digest: %s@%s\n' "$REGISTRY_IMAGE" "${{ steps.build.outputs.digest }}"
             printf 'SPDX and CycloneDX SBOMs are attached to this release.\n'
           } >> RELEASE_NOTES.md
