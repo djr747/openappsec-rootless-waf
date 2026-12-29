@@ -407,7 +407,6 @@ jobs:
             --org="${{ secrets.SNYK_ORG }}"
           scan_exit=$?
           set -e
-          echo "scan-exit-code=$scan_exit" >> "$GITHUB_OUTPUT"
           if [ "$scan_exit" -ne 0 ]; then
             echo "::warning::Snyk scan exited with code $scan_exit; gate will evaluate the report"
           fi
