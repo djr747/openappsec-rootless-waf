@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 import sys
 from pathlib import Path
@@ -50,7 +51,18 @@ def changelog_section(path: Path, version: str) -> str:
         raise ReleaseError(
             f"{path} must contain exactly one heading for v{version} with an ISO date"
         )
-    start = matches[0].end()
+    
+    # Validate the date is calendar-valid
+    match = matches[0]
+    date_str = match.group(0).split(" - ")[1].strip()
+    try:
+        datetime.date.fromisoformat(date_str)
+    except ValueError as e:
+        raise ReleaseError(
+            f"{path} has an invalid calendar date for v{version}: {date_str}"
+        ) from e
+    
+    start = match.end()
     next_heading = re.search(r"^## \[", text[start:], re.MULTILINE)
     end = start + next_heading.start() if next_heading else len(text)
     section = text[start:end].strip()
