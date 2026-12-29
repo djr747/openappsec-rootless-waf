@@ -43,7 +43,7 @@ def changelog_section(path: Path, version: str) -> str:
     path = workspace_path(path)
     text = path.read_text(encoding="utf-8")
     heading = re.compile(
-        r"^## \[v" + re.escape(version) + r"\] - " + DATE + r"[ \t]*$",
+        r"^## \[v" + re.escape(version) + r"\] - (?P<date>" + DATE + r")[ \t]*$",
         re.MULTILINE,
     )
     matches = list(heading.finditer(text))
@@ -54,7 +54,7 @@ def changelog_section(path: Path, version: str) -> str:
     
     # Validate the date is calendar-valid
     match = matches[0]
-    date_str = match.group(0).split(" - ")[1].strip()
+    date_str = match.group("date")
     try:
         datetime.date.fromisoformat(date_str)
     except ValueError as e:
