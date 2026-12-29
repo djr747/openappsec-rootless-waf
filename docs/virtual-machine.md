@@ -134,24 +134,31 @@ sudo -u waf-runtime bash -c '
 '
 ```
 
-The rootless UID mapping means container UID 65532 maps to the first subordinate UID plus 65531. Run the following block as root so parent-directory ACL changes and private-file reads succeed. It sources only the local interpolation file after all declared private files exist:
+The rootless UID mapping means container UID 65532 maps to the first subordinate UID plus 65531. Install the helper in a root-owned location and run it with validated inputs passed as data, not by sourcing the runtime-writable `.env`:
 
 ```bash
-sudo bash -c '
-  cd /opt/waf
-  set -a
-  . ./.env
-  set +a
-  export WAF_SUBUID_START="$(awk -F: -v user=waf-runtime "\$1 == user { print \$2; exit }" /etc/subuid)"
-  bash scripts/vm/prepare-rootless-layout.sh
-  getfacl -p "$WAF_SECRET_ROOT" "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"
-  getfacl -p /opt/waf/deployment/appsec/local_policy.yaml /opt/waf/deployment/nginx/conf.d /opt/waf/deployment/nginx/conf.d/*.conf
-'
+sudo install -m 0755 -o root -g root /opt/waf/scripts/vm/prepare-rootless-layout.sh /usr/local/sbin/prepare-rootless-layout.sh
+
+# Read validated values from .env and pass them as environment variables
+cd /opt/waf
+set -a
+. ./.env
+set +a
+
+sudo WAF_PROJECT_ROOT="$WAF_PROJECT_ROOT" \
+     WAF_STATE_ROOT="$WAF_STATE_ROOT" \
+     WAF_ACME_CONFIG_PATH="$WAF_ACME_CONFIG_PATH" \
+     WAF_SECRET_ROOT="$WAF_SECRET_ROOT" \
+     WAF_AGENT_TOKEN_FILE="$WAF_AGENT_TOKEN_FILE" \
+     WAF_CROWDSEC_CONFIG_PATH="$WAF_CROWDSEC_CONFIG_PATH" \
+     WAF_SUBUID_START="$(awk -F: -v user=waf-runtime "\$1 == user { print \$2; exit }" /etc/subuid)" \
+     /usr/local/sbin/prepare-rootless-layout.sh
+
+getfacl -p "$WAF_SECRET_ROOT" "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"
+getfacl -p /opt/waf/deployment/appsec/local_policy.yaml /opt/waf/deployment/nginx/conf.d /opt/waf/deployment/nginx/conf.d/*.conf
 ```
 
 The helper validates existing private inputs: the declarative manifest, agent token, CrowdSec configuration, policy, and NGINX route files. It creates only the persistent agent-state directories and applies the required ACLs; it does not create or replace configuration inputs. Docker named volumes own the ACME account/key state and HTTP-01 challenge files inside the container; no host certificate directory or host renewal writer is required. For the private declarative manifest, token, CrowdSec configuration, policy, and NGINX route files, the helper grants the host UID mapped from container UID 65532 traverse-only access to parent directories, read/traverse access to the NGINX route directory, and read-only access to each file. The example secret files are below `/home/waf-runtime/.config/waf/secrets`; the helper adds the required ACL entries because the mapped UID is not the `waf-runtime` account. It grants no directory-list permission to parent directories. Re-run the helper after rotating or replacing any declared file, because a new inode does not inherit the old file ACL. Confirm readability with the actual rootless daemon; do not make these files world-readable.
-
-**Security note:** The helper script runs from the runtime-writable tree (`/opt/waf`) and sources `.env` from the same location. The helper validates all inputs (path normalization, file existence, non-symlink checks, numeric validation) before performing ACL operations. For defense in depth, consider installing the helper in a root-owned location (e.g., `/usr/local/sbin/prepare-rootless-layout.sh`) and copying it there before execution. This is a known limitation of the current runbook.
 
 The WAF image contains the native ACME client and the runtime certificate manager. The supported deployment has no host Certbot, renewal timer, or certificate deployment hook. Compose sets `WAF_ACME_REQUIRED=true`, so a missing or unreadable manifest fails startup instead of silently disabling TLS. Phase 3 installed the example as the private file named by `WAF_ACME_CONFIG_PATH`; edit that private copy as `waf-runtime` with the real domains, account email, ACME server, challenge settings, and renewal interval before starting the container. Do not put private keys, ACME account state, or DNS credentials in the manifest or Git.
 

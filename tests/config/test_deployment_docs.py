@@ -37,9 +37,9 @@ class DeploymentDocumentationTests(unittest.TestCase):
         self.assertIn("set -a", guide)
         helper_line = next(
             line for line in guide.splitlines()
-            if "prepare-rootless-layout.sh" in line
+            if "/usr/local/sbin/prepare-rootless-layout.sh" in line and not line.strip().startswith("#")
         )
-        self.assertIn("bash scripts/vm/prepare-rootless-layout.sh", helper_line)
+        self.assertIn("/usr/local/sbin/prepare-rootless-layout.sh", helper_line)
         self.assertIn(". ./.env", guide)
         self.assertIn("getfacl -p /opt/waf/deployment/appsec/local_policy.yaml", guide)
         phase_four = guide.split("## Runbook phase 4", 1)[1].split("## Runbook phase 5", 1)[0]
@@ -66,7 +66,8 @@ class DeploymentDocumentationTests(unittest.TestCase):
             "The helper validates", 1
         )[0]
         block = layout.split("```bash\n", 1)[1].split("```", 1)[0]
-        self.assertTrue(block.lstrip().startswith("sudo bash -c"), block)
+        self.assertTrue(block.lstrip().startswith("sudo install"), block)
+        self.assertIn("/usr/local/sbin/prepare-rootless-layout.sh", block)
         self.assertIn(". ./.env", block)
         self.assertIn("prepare-rootless-layout.sh", block)
         self.assertIn("getfacl -p", block)
@@ -75,7 +76,7 @@ class DeploymentDocumentationTests(unittest.TestCase):
     def test_runbook_layout_helper_validates_existing_inputs(self):
         guide = (ROOT / "docs/virtual-machine.md").read_text()
         phase_three = guide.split("## Runbook phase 3", 1)[1].split("## Runbook phase 4", 1)[0]
-        self.assertIn("after all declared private files exist", phase_three)
+        self.assertIn("Install the helper in a root-owned location", phase_three)
         self.assertIn("The helper validates existing private inputs", phase_three)
         self.assertNotIn(
             "The helper creates persistent agent-state directories and private configuration paths",
