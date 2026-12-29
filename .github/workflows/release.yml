@@ -391,6 +391,29 @@ jobs:
           image: ${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}
           format: cyclonedx-json
           output-file: sbom-${{ needs.validate-release.outputs.version-number }}.cyclonedx.json
+      - name: Set up Snyk CLI
+        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master as of 2026-12-27
+        with:
+          snyk-version: v1.1310.0
+      - name: Scan the published image with Snyk Container
+        id: published_scan
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          set +e
+          snyk container test "${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}" \
+            --json-file-output=snyk-published.json \
+            --org="${{ secrets.SNYK_ORG }}"
+          scan_exit=$?
+          set -e
+          echo "scan-exit-code=$scan_exit" >> "$GITHUB_OUTPUT"
+          if [ "$scan_exit" -ne 0 ]; then
+            echo "::warning::Snyk scan exited with code $scan_exit; gate will evaluate the report"
+          fi
+      - name: Enforce the published image CVE gate
+        if: always()
+        run: python3 scripts/snyk_container_gate.py snyk-published.json
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
