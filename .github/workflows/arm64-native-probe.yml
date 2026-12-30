@@ -1,0 +1,70 @@
+name: Native ARM64 OpenAppSec probe
+
+on:
+  push:
+    branches: [native-arm64-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-arm64-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-inspect:
+    name: Build OpenAppSec 1.1.38 on native ARM64
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Verify native ARM64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "aarch64"
+          echo "runner_arch=$(uname -m)"
+          docker version --format 'server={{.Server.Os}}/{{.Server.Arch}}'
+
+      - name: Build upstream source and package installers
+        env:
+          OPENAPPSEC_SOURCE_ARM64: c737e255c5f0c520cee99ab6b6df51c5f4e355a2
+          OPENAPPSEC_SOURCE_REPOSITORY: https://github.com/openappsec/openappsec.git
+        run: |
+          set -Eeuo pipefail
+          probe_dir="$RUNNER_TEMP/arm64-native-probe"
+          mkdir -p "$probe_dir/context"
+          cat > "$probe_dir/Dockerfile" <<'EOF'
+          FROM alpine:3.24
+          ARG OPENAPPSEC_SOURCE_ARM64
+          ARG OPENAPPSEC_SOURCE_REPOSITORY
+          RUN set -eu; uname -m; \
+              test "$(uname -m)" = "aarch64"; \
+              mkdir -p /output/nano-service-installers/bin; \
+              apk add --no-cache \
+                  bash build-base cmake coreutils curl-dev git linux-headers ninja pkgconf python3 \
+                  boost-dev openssl-dev pcre2-dev libxml2-dev gtest-dev hiredis-dev \
+                  libmaxminddb-dev redis yq brotli-dev zlib-dev; \
+              git clone --quiet --filter=blob:none --no-checkout \
+                  "$OPENAPPSEC_SOURCE_REPOSITORY" /src; \
+              git -C /src switch --quiet --detach "$OPENAPPSEC_SOURCE_ARM64"; \
+              cd /src; \
+              cmake -DCMAKE_INSTALL_PREFIX=/build_out -DCMAKE_POLICY_VERSION_MINIMUM=3.5 .; \
+              make -j2 install; \
+              make package; \
+              cp /build_out/install*.sh /output/nano-service-installers/; \
+              cp /usr/bin/yq /output/nano-service-installers/bin/yq; \
+              chmod +x /output/nano-service-installers/*.sh /output/nano-service-installers/bin/yq; \
+              printf 'Built native ARM64 OpenAppSec source at %s\n' "$OPENAPPSEC_SOURCE_ARM64"
+          EOF
+          docker build --pull --no-cache --platform linux/arm64 \
+            --build-arg OPENAPPSEC_SOURCE_ARM64="$OPENAPPSEC_SOURCE_ARM64" \
+            --build-arg OPENAPPSEC_SOURCE_REPOSITORY="$OPENAPPSEC_SOURCE_REPOSITORY" \
+            --file "$probe_dir/Dockerfile" \
+            --tag openappsec-arm64-native-probe:local \
+            "$probe_dir/context"
+
+      - name: Inspect native ARM64 installers
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --platform linux/arm64 openappsec-arm64-native-probe:local \
+            sh -c 'set -eu; test "$(uname -m)" = "aarch64"; ls -l /output/nano-service-installers; test -n "$(find /output/nano-service-installers -maxdepth 1 -name "install*.sh" -print -quit)"'
