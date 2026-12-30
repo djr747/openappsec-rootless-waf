@@ -41,7 +41,7 @@ class CIMultiArchitectureTests(unittest.TestCase):
             "DOCKER_CACHE_TO: type=gha,mode=max,scope=openappsec-arm64,ignore-error=true",
             job,
         )
-        self.assertIn("name: openappsec-arm64-binaries", job)
+        self.assertIn("name: openappsec-arm64-binaries.tar", job)
         self.assertIn("path: ${{ runner.temp }}/openappsec-arm64-binaries.tar", job)
         self.assertIn("archive: false", job)
         self.assertIn("tar -C \"$RUNNER_TEMP/openappsec-arm64-binaries\" -cf", job)
@@ -55,6 +55,17 @@ class CIMultiArchitectureTests(unittest.TestCase):
         self.assertIn("needs: openappsec-binaries-arm64", job)
         self.assertIn("needs.openappsec-binaries-arm64.result == 'success'", job)
         self.assertIn("name: openappsec-arm64-binaries.tar", job)
+        upload_name = re.search(
+            r"^          name: (openappsec-arm64-binaries[.]tar)$",
+            job_block(self.ci, "openappsec-binaries-arm64"),
+            re.MULTILINE,
+        )
+        download_name = re.search(
+            r"^          name: (openappsec-arm64-binaries[.]tar)$", job, re.MULTILINE
+        )
+        self.assertIsNotNone(upload_name)
+        self.assertIsNotNone(download_name)
+        self.assertEqual(upload_name.group(1), download_name.group(1))
         self.assertIn(
             "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/openappsec-arm64-binaries",
             job,

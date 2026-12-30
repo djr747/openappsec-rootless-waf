@@ -242,7 +242,7 @@ jobs:
       - name: Upload the ARM64 OpenAppSec binary payload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: openappsec-arm64-binaries
+          name: openappsec-arm64-binaries.tar
           path: ${{ runner.temp }}/openappsec-arm64-binaries.tar
           archive: false
           if-no-files-found: error

@@ -67,7 +67,7 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-26.04-arm", binary)
         self.assertIn("scripts/image/build-openappsec.sh arm64", binary)
         self.assertIn("scope=release-openappsec-arm64", binary)
-        self.assertIn("name: release-openappsec-arm64-binaries", binary)
+        self.assertIn("name: release-openappsec-arm64-binaries.tar", binary)
         self.assertIn("path: ${{ runner.temp }}/release-openappsec-arm64-binaries.tar", binary)
         self.assertIn("archive: false", binary)
         self.assertIn("tar -C \"$RUNNER_TEMP/release-openappsec-arm64-binaries\" -cf", binary)
@@ -75,6 +75,17 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
         consumer = job_block(self.release, "build-and-scan-arm64")
         self.assertIn("publish-openappsec-arm64", consumer)
         self.assertIn("name: release-openappsec-arm64-binaries.tar", consumer)
+        upload_name = re.search(
+            r"^          name: (release-openappsec-arm64-binaries[.]tar)$", binary, re.MULTILINE
+        )
+        download_name = re.search(
+            r"^          name: (release-openappsec-arm64-binaries[.]tar)$",
+            consumer,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(upload_name)
+        self.assertIsNotNone(download_name)
+        self.assertEqual(upload_name.group(1), download_name.group(1))
         self.assertIn(
             "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries",
             consumer,
