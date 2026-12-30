@@ -74,6 +74,7 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
 
         consumer = job_block(self.release, "build-and-scan-arm64")
         self.assertIn("publish-openappsec-arm64", consumer)
+        self.assertIn("name: release-openappsec-arm64-binaries.tar", consumer)
         self.assertIn(
             "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries",
             consumer,

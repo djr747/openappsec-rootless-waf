@@ -54,7 +54,7 @@ class CIMultiArchitectureTests(unittest.TestCase):
         job = job_block(self.ci, "waf-image-build-arm64")
         self.assertIn("needs: openappsec-binaries-arm64", job)
         self.assertIn("needs.openappsec-binaries-arm64.result == 'success'", job)
-        self.assertIn("name: openappsec-arm64-binaries", job)
+        self.assertIn("name: openappsec-arm64-binaries.tar", job)
         self.assertIn(
             "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/openappsec-arm64-binaries",
             job,
