@@ -19,6 +19,45 @@ class CIMultiArchitectureTests(unittest.TestCase):
     def setUpClass(cls):
         cls.ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
+    def test_arm64_binary_job_builds_and_caches_prebuilt_payload(self):
+        job = job_block(self.ci, "openappsec-binaries-arm64")
+        self.assertTrue(job, "missing ARM64 OpenAppSec binary job")
+        self.assertIn("runs-on: ubuntu-26.04-arm", job)
+        self.assertIn("github.event_name == 'pull_request'", job)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", job)
+        self.assertIn("scripts/image/build-openappsec.sh arm64", job)
+        self.assertIn("DOCKER_CACHE_FROM: type=gha,scope=openappsec-arm64", job)
+        self.assertIn(
+            "DOCKER_CACHE_TO: type=gha,mode=max,scope=openappsec-arm64,ignore-error=true",
+            job,
+        )
+        self.assertIn("name: openappsec-arm64-binaries", job)
+        self.assertIn("path: ${{ runner.temp }}/openappsec-arm64-binaries.tar", job)
+        self.assertIn("archive: false", job)
+        self.assertIn("tar -C \"$RUNNER_TEMP/openappsec-arm64-binaries\" -cf", job)
+        self.assertLess(
+            job.index("crazy-max/ghaction-github-runtime@"),
+            job.index("bash scripts/image/build-openappsec.sh"),
+        )
+
+    def test_arm64_image_consumes_prebuilt_binary_artifact(self):
+        job = job_block(self.ci, "waf-image-build-arm64")
+        self.assertIn("needs: openappsec-binaries-arm64", job)
+        self.assertIn("needs.openappsec-binaries-arm64.result == 'success'", job)
+        self.assertIn("name: openappsec-arm64-binaries", job)
+        self.assertIn(
+            "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/openappsec-arm64-binaries",
+            job,
+        )
+        self.assertIn(
+            "DOCKER_CACHE_FROM: type=gha,scope=openappsec-arm64 type=gha,scope=waf-arm64",
+            job,
+        )
+        self.assertIn("path: ${{ runner.temp }}", job)
+        self.assertIn("tar -C \"$payload\" -xf \"$archive\"", job)
+        self.assertIn("test -x \"$payload/output/nano-service-installers/bin/yq\"", job)
+        self.assertLess(job.index("tar -C \"$payload\" -xf"), job.index("bash scripts/image/build.sh"))
+
     def test_arm64_build_is_native_gated_and_cached(self):
         job = job_block(self.ci, "waf-image-build-arm64")
         self.assertIn("runs-on: ubuntu-26.04-arm", job)
@@ -27,7 +66,7 @@ class CIMultiArchitectureTests(unittest.TestCase):
         self.assertNotIn("workflow_dispatch", job)
         self.assertNotIn("setup-qemu-action", job)
         self.assertIn("DOCKER_PLATFORMS: linux/arm64", job)
-        self.assertIn("DOCKER_CACHE_FROM: type=gha,scope=waf-arm64", job)
+        self.assertIn("type=gha,scope=waf-arm64", job)
         self.assertIn(
             "DOCKER_CACHE_TO: type=gha,mode=max,scope=waf-arm64,ignore-error=true",
             job,

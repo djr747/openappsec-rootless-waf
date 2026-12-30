@@ -71,6 +71,35 @@ class ImageBuildCacheTests(unittest.TestCase):
         self.assertNotIn("--load", command)
         self.assertNotIn("--push", command)
 
+    def test_buildx_forwards_prebuilt_arm64_binary_context(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binaries = Path(temporary) / "binaries"
+            installers = binaries / "output" / "nano-service-installers"
+            (installers / "bin").mkdir(parents=True)
+            for name in (
+                "install-cp-nano-agent.sh",
+                "install-cp-nano-attachment-registration-manager.sh",
+                "install-cp-nano-agent-cache.sh",
+                "install-cp-nano-service-http-transaction-handler.sh",
+                "install-cp-nano-service-prometheus.sh",
+            ):
+                (installers / name).write_text("#!/bin/sh\n", encoding="utf-8")
+            (installers / "bin" / "yq").write_text("#!/bin/sh\n", encoding="utf-8")
+            (installers / "bin" / "yq").chmod(0o755)
+            result, commands = self.run_build(
+                DOCKER_BUILDX="1",
+                DOCKER_PLATFORMS="linux/arm64",
+                DOCKER_PUSH="0",
+                DOCKER_OUTPUT_FILE="/tmp/waf-arm64.tar",
+                DOCKER_PROVENANCE="false",
+                OPENAPPSEC_ARM64_BINARIES_DIR=str(binaries),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                f"openappsec-arm64-source={binaries}",
+                commands[-1],
+            )
+
     def test_cache_and_archive_options_require_buildx(self):
         for option in (
             {"DOCKER_CACHE_FROM": "type=gha,scope=waf-amd64"},

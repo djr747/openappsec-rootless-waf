@@ -72,7 +72,36 @@ if [[ $target == waf ]]; then
 fi
 
 attachment_context=()
+openappsec_context=()
 cleanup_context=''
+if [[ $target == waf && -n ${OPENAPPSEC_ARM64_BINARIES_DIR:-} ]]; then
+    if [[ ${DOCKER_BUILDX:-0} != 1 || ${DOCKER_PLATFORMS:-} != linux/arm64 ]]; then
+        printf 'OPENAPPSEC_ARM64_BINARIES_DIR requires a single-platform ARM64 Buildx build\n' >&2
+        exit 2
+    fi
+    binary_root=$OPENAPPSEC_ARM64_BINARIES_DIR
+    installers="$binary_root/output/nano-service-installers"
+    [[ -d $installers ]] || {
+        printf 'OpenAppSec ARM64 binary directory is missing %s\n' "$installers" >&2
+        exit 1
+    }
+    for name in \
+        install-cp-nano-agent.sh \
+        install-cp-nano-attachment-registration-manager.sh \
+        install-cp-nano-agent-cache.sh \
+        install-cp-nano-service-http-transaction-handler.sh \
+        install-cp-nano-service-prometheus.sh; do
+        [[ -f $installers/$name ]] || {
+            printf 'OpenAppSec ARM64 binary payload is missing %s\n' "$name" >&2
+            exit 1
+        }
+    done
+    [[ -x $installers/bin/yq ]] || {
+        printf 'OpenAppSec ARM64 binary payload is missing executable bin/yq\n' >&2
+        exit 1
+    }
+    openappsec_context=(--build-context "openappsec-arm64-source=$binary_root")
+fi
 if [[ $target == waf ]]; then
     scratch_root=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}
     mkdir -p "$scratch_root"
@@ -180,4 +209,4 @@ for tag in "${tags[@]}"; do
 done
 
 "${build[@]}" --file "$repo_root/docker/$target/Dockerfile" \
-    "${args[@]}" "${attachment_context[@]}" "$repo_root"
+    "${args[@]}" "${attachment_context[@]}" "${openappsec_context[@]}" "$repo_root"

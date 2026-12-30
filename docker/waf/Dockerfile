@@ -43,6 +43,9 @@ RUN set -eu; \
     chmod +x /output/nano-service-installers/*.sh /output/nano-service-installers/bin/yq; \
     printf 'Built ARM64 OpenAppSec source at %s\n' "$OPENAPPSEC_SOURCE_ARM64"
 
+FROM scratch AS openappsec-binaries
+COPY --from=openappsec-arm64-source /output/nano-service-installers/ /output/nano-service-installers/
+
 FROM --platform=$TARGETPLATFORM ${DHI_BUILD} AS openappsec-source
 ARG TARGETARCH
 ARG CROWDSEC_BOUNCER_VERSION

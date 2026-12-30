@@ -106,9 +106,15 @@ sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -
 
 Ordinary local builds use `docker build --pull`. The hosted CI and Release workflows
 use separate native Buildx jobs; ARM64 is built only for pull requests and pushes to
-`main`, and each cached job has its own GHA cache scope. Do not replace that path
-with one local multi-platform push: it would require emulation and would not validate
-the native ARM64 build.
+`main`, and each cached job has its own GHA cache scope. The hosted ARM64 jobs build
+and export the OpenAppSec installer payload first, then reuse it as a Buildx named
+context and with separate `type=gha` cache scopes. The Actions handoff uses a tar
+artifact with `archive: false` to preserve executable permissions. For an optional
+local ARM64 payload export, use `scripts/image/build-openappsec.sh` with rootless
+Buildx and the same registry authentication, then set `OPENAPPSEC_ARM64_BINARIES_DIR`
+to the exported directory when calling `scripts/image/build.sh`. Do not replace the
+hosted path with one local multi-platform push: it would require emulation and would
+not validate the native ARM64 build.
 
 For a manual architecture-specific push, use the matching native runner and an
 architecture-specific tag. This example is AMD64; on native ARM64 use

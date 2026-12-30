@@ -27,7 +27,7 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
                 self.assertIn(f"DOCKER_PLATFORMS: linux/{architecture}", job)
                 self.assertIn("DOCKER_PUSH: '1'", job)
                 self.assertIn("DOCKER_PROVENANCE: 'true'", job)
-                self.assertIn(f"DOCKER_CACHE_FROM: type=gha,scope=release-waf-{architecture}", job)
+                self.assertIn(f"type=gha,scope=release-waf-{architecture}", job)
                 self.assertIn(
                     f"DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-{architecture},ignore-error=true",
                     job,
@@ -36,6 +36,31 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
                 self.assertIn("crazy-max/ghaction-github-runtime@", job)
                 self.assertLess(job.index("crazy-max/ghaction-github-runtime@"), job.index("bash scripts/image/build.sh"))
                 self.assertNotIn("setup-qemu-action", job)
+
+    def test_release_arm64_uses_prebuilt_binary_artifact(self):
+        binary = job_block(self.release, "publish-openappsec-arm64")
+        self.assertTrue(binary, "missing release ARM64 OpenAppSec binary job")
+        self.assertIn("runs-on: ubuntu-26.04-arm", binary)
+        self.assertIn("scripts/image/build-openappsec.sh arm64", binary)
+        self.assertIn("scope=release-openappsec-arm64", binary)
+        self.assertIn("name: release-openappsec-arm64-binaries", binary)
+        self.assertIn("path: ${{ runner.temp }}/release-openappsec-arm64-binaries.tar", binary)
+        self.assertIn("archive: false", binary)
+        self.assertIn("tar -C \"$RUNNER_TEMP/release-openappsec-arm64-binaries\" -cf", binary)
+        publisher = job_block(self.release, "publish-arm64")
+        self.assertIn("publish-openappsec-arm64", publisher)
+        self.assertIn(
+            "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries",
+            publisher,
+        )
+        self.assertIn(
+            "DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-arm64 type=gha,scope=release-waf-arm64",
+            publisher,
+        )
+        self.assertIn("path: ${{ runner.temp }}", publisher)
+        self.assertIn("tar -C \"$payload\" -xf \"$archive\"", publisher)
+        self.assertIn("test -x \"$payload/output/nano-service-installers/bin/yq\"", publisher)
+        self.assertLess(publisher.index("tar -C \"$payload\" -xf"), publisher.index("bash scripts/image/build.sh"))
 
     def test_release_merges_arch_images_into_public_tags(self):
         job = job_block(self.release, "publish-and-release")

@@ -62,8 +62,14 @@ version.
    `publish-amd64` and `publish-arm64` then build and push native per-architecture
    images to `amd64-$VERSION_NUMBER` and `arm64-$VERSION_NUMBER`, with separate
    GHA cache scopes and Buildx provenance. AMD64 uses the pinned upstream
-   `agent-unified` image; ARM64 builds the same OpenAppSec 1.1.38 source commit
-   from `config/image-build.env`, avoiding an unverified older ARM64 beta.
+   `agent-unified` image. `publish-openappsec-arm64` builds the OpenAppSec 1.1.38
+   installer payload natively from the pinned source commit and uploads a release
+   artifact; `publish-arm64` requires that job to succeed and consumes the payload
+   through the Buildx named context instead of repeating the source compilation.
+   The release payload is tarred with `archive: false` and extracted before the
+   build so executable permissions survive the Actions artifact handoff. The ARM64
+   caches use the separate `release-openappsec-arm64` and `release-waf-arm64`
+   scopes. No unverified older ARM64 beta is used.
    `publish-and-release` merges those two published image indexes with
    `docker buildx imagetools create`, verifies that exactly `linux/amd64` and
    `linux/arm64` are present, and checks the published digest against the
