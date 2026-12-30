@@ -82,6 +82,7 @@ sudo -u waf-runtime cp -a /home/waf-runtime/openappsec-rootless-waf/. /opt/waf/
 cd /opt/waf
 sudo -u waf-runtime install -m 0600 examples/deployment/.env.example /opt/waf/.env
 sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.config/waf/secrets
+sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.local/share/waf/state
 sudo -u waf-runtime install -m 0600 examples/deployment/agent-token.example /home/waf-runtime/.config/waf/secrets/openappsec-agent-token
 sudo -u waf-runtime install -m 0600 examples/crowdsec/crowdsec-nginx-bouncer.conf.example /home/waf-runtime/.config/waf/secrets/crowdsec-nginx-bouncer.conf
 sudo -u waf-runtime install -d -m 0700 /opt/waf/deployment/nginx/conf.d
@@ -161,15 +162,17 @@ The rootless UID mapping means container UID 65532 maps to the first subordinate
 sudo install -m 0755 -o root -g root /opt/waf/scripts/vm/prepare-rootless-layout.sh /usr/local/sbin/prepare-rootless-layout.sh
 
 # The helper reads plain KEY=VALUE assignments and never evaluates .env.
-# WAF_ALLOWED_ROOTS is selected by the privileged caller, not by the env file.
+# Dedicated roots are selected by the privileged caller, not by the env file.
 sudo WAF_SUBUID_START="$(awk -F: -v user=waf-runtime "\$1 == user { print \$2; exit }" /etc/subuid)" \
-     WAF_ALLOWED_ROOTS="/opt/waf:/home/waf-runtime" \
+     WAF_ALLOWED_PROJECT_ROOT="/opt/waf" \
+     WAF_ALLOWED_STATE_ROOT="/home/waf-runtime/.local/share/waf/state" \
+     WAF_ALLOWED_SECRET_ROOT="/home/waf-runtime/.config/waf/secrets" \
      /usr/local/sbin/prepare-rootless-layout.sh --env-file /opt/waf/.env
 
 getfacl -p /opt/waf/deployment/appsec/local_policy.yaml /opt/waf/deployment/nginx/conf.d /opt/waf/deployment/nginx/conf.d/*.conf
 ```
 
-The env-file parser accepts only plain `KEY=VALUE` assignments for its six path variables. Quoted values, `export` prefixes, and shell expansion are rejected rather than evaluated. `WAF_ALLOWED_ROOTS` is a colon-separated list of existing, non-symlink directories chosen by the privileged caller; every declared path and ACL update is restricted to those roots.
+The env-file parser accepts only plain `KEY=VALUE` assignments for its six path variables. Quoted values, `export` prefixes, and shell expansion are rejected rather than evaluated. `WAF_ALLOWED_PROJECT_ROOT`, `WAF_ALLOWED_STATE_ROOT`, and `WAF_ALLOWED_SECRET_ROOT` are existing, non-symlink directories chosen by the privileged caller. The project, state, and secret root values must exactly match their dedicated roots; ACME, token, and CrowdSec files must be below the secret root. Every declared path and ACL update is restricted to the corresponding root.
 
 The helper validates existing private inputs: the declarative manifest, agent token, CrowdSec configuration, policy, and NGINX route files. It creates only the persistent agent-state directories and applies the required ACLs; it does not create or replace configuration inputs. Docker named volumes own the ACME account/key state and HTTP-01 challenge files inside the container; no host certificate directory or host renewal writer is required. For the private declarative manifest, token, CrowdSec configuration, policy, and NGINX route files, the helper grants the host UID mapped from container UID 65532 traverse-only access to parent directories, read/traverse access to the NGINX route directory, and read-only access to each file. The example secret files are below `/home/waf-runtime/.config/waf/secrets`; the helper adds the required ACL entries because the mapped UID is not the `waf-runtime` account. It grants no directory-list permission to parent directories. Re-run the helper after rotating or replacing any declared file, because a new inode does not inherit the old file ACL. Confirm readability with the actual rootless daemon; do not make these files world-readable.
 

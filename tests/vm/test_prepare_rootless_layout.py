@@ -23,7 +23,6 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
         overrides,
         use_env_file=False,
         env_file_extra="",
-        allowed_roots=None,
         return_context=False,
         env_file_prefix="",
     ):
@@ -32,6 +31,8 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
             fake_bin = temp / "bin"
             fake_bin.mkdir()
             (temp / "nested").mkdir()
+            (temp / "state").mkdir()
+            (temp / "secrets").mkdir()
             call_log = temp / "calls.log"
             commands = {
                 "id": "#!/bin/sh\ncase \"$1\" in -u|-g) printf '65532\\n' ;; *) printf '65532\\n' ;; esac\n",
@@ -47,9 +48,9 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                 "WAF_PROJECT_ROOT": str(temp / "project"),
                 "WAF_STATE_ROOT": str(temp / "state"),
                 "WAF_SECRET_ROOT": str(temp / "secrets"),
-                "WAF_ACME_CONFIG_PATH": str(temp / "acme.json"),
-                "WAF_AGENT_TOKEN_FILE": str(temp / "token"),
-                "WAF_CROWDSEC_CONFIG_PATH": str(temp / "crowdsec.conf"),
+                "WAF_ACME_CONFIG_PATH": str(temp / "secrets/acme.json"),
+                "WAF_AGENT_TOKEN_FILE": str(temp / "secrets/token"),
+                "WAF_CROWDSEC_CONFIG_PATH": str(temp / "secrets/crowdsec.conf"),
             }
             project = Path(values["WAF_PROJECT_ROOT"])
             policy = project / "deployment/appsec/local_policy.yaml"
@@ -90,7 +91,9 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                     "PATH": str(fake_bin) + os.pathsep + env["PATH"],
                     "WAF_SUBUID_START": "100000",
                     "WAF_RUNTIME_USER": "waf-runtime",
-                    "WAF_ALLOWED_ROOTS": str(allowed_roots or temp).replace("{temp}", str(temp)),
+                    "WAF_ALLOWED_PROJECT_ROOT": str(temp / "project"),
+                    "WAF_ALLOWED_STATE_ROOT": str(temp / "state"),
+                    "WAF_ALLOWED_SECRET_ROOT": str(temp / "secrets"),
                     "CALL_LOG": str(call_log),
                 }
             )
@@ -195,16 +198,18 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
         )
     def test_env_file_rejects_paths_outside_allowed_roots_before_mutation(self):
         result, calls, _ = self.run_layout(
-            {
-                "WAF_STATE_ROOT": "{temp}/project/state",
-                "WAF_SECRET_ROOT": "{temp}/project/secrets",
-                "WAF_ACME_CONFIG_PATH": "{temp}/project/acme.json",
-                "WAF_AGENT_TOKEN_FILE": "{temp}/project/token",
-                "WAF_CROWDSEC_CONFIG_PATH": "{temp}/outside.conf",
-            },
+            {"WAF_CROWDSEC_CONFIG_PATH": "{temp}/outside.conf"},
             use_env_file=True,
-            allowed_roots="{temp}/project",
             return_context=True,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, "allowed root")
+        self.assertEqual(calls, "")
+
+    def test_env_file_rejects_private_files_outside_dedicated_roots(self):
+        result, calls = self.run_layout(
+            {"WAF_CROWDSEC_CONFIG_PATH": "{temp}/.ssh/id_rsa"},
+            use_env_file=True,
         )
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, "allowed root")
