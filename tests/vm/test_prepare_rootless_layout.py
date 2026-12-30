@@ -32,7 +32,9 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
             fake_bin.mkdir()
             (temp / "nested").mkdir()
             (temp / "state").mkdir()
+            (temp / "state/nested").mkdir()
             (temp / "secrets").mkdir()
+            (temp / "secrets/nested").mkdir()
             call_log = temp / "calls.log"
             commands = {
                 "id": "#!/bin/sh\ncase \"$1\" in -u|-g) printf '65532\\n' ;; *) printf '65532\\n' ;; esac\n",
@@ -214,6 +216,37 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, "allowed root")
         self.assertEqual(calls, "")
+
+    def test_env_file_rejects_each_root_mismatch_before_mutation(self):
+        cases = {
+            "WAF_PROJECT_ROOT": "{temp}/project/deployment",
+            "WAF_STATE_ROOT": "{temp}/state/nested",
+            "WAF_SECRET_ROOT": "{temp}/secrets/nested",
+        }
+        for variable, value in cases.items():
+            with self.subTest(variable=variable):
+                result, calls = self.run_layout(
+                    {variable: value},
+                    use_env_file=True,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stderr, "must equal its dedicated allowed root")
+                self.assertEqual(calls, "")
+
+    def test_env_file_rejects_secret_files_in_project_root(self):
+        for variable in (
+            "WAF_ACME_CONFIG_PATH",
+            "WAF_AGENT_TOKEN_FILE",
+            "WAF_CROWDSEC_CONFIG_PATH",
+        ):
+            with self.subTest(variable=variable):
+                result, calls = self.run_layout(
+                    {variable: "{temp}/project/private.conf"},
+                    use_env_file=True,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stderr, "path must be within allowed root")
+                self.assertEqual(calls, "")
 
     def test_parent_traverse_acls_stay_within_allowed_root(self):
         result, calls, temp = self.run_layout({}, return_context=True)
