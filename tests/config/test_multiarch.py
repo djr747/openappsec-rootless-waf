@@ -55,6 +55,12 @@ class MultiArchitectureImageTests(unittest.TestCase):
             dockerfile,
         )
 
+    def test_arm64_source_build_does_not_install_unavailable_redis_server(self):
+        dockerfile = (ROOT / "docker/waf/Dockerfile").read_text(encoding="utf-8")
+        stage = dockerfile.split("AS openappsec-arm64-source", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("hiredis-dev", stage)
+        self.assertNotRegex(stage, r"(?<![A-Za-z0-9_-])redis(?![A-Za-z0-9_-])")
+
     def test_build_script_forwards_all_architecture_inputs(self):
         script = (ROOT / "scripts/image/build.sh").read_text(encoding="utf-8")
         for name in (

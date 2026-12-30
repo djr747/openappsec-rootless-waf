@@ -28,7 +28,7 @@ RUN set -eu; \
     apk add --no-cache \
         bash build-base cmake coreutils curl-dev git linux-headers ninja pkgconf python3 \
         boost-dev openssl-dev pcre2-dev libxml2-dev gtest-dev hiredis-dev \
-        libmaxminddb-dev redis yq brotli-dev zlib-dev; \
+        libmaxminddb-dev yq brotli-dev zlib-dev; \
     git clone --quiet --filter=blob:none --no-checkout \
         "$OPENAPPSEC_SOURCE_REPOSITORY" /src; \
     git -C /src switch --quiet --detach "$OPENAPPSEC_SOURCE_ARM64"; \
