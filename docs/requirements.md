@@ -220,7 +220,7 @@ tree, not a hosted CI result.
 | Tunnel route declaration and real-IP trust | Config-defined route class and positive/negative trust tests | Tunnel and direct route examples declare separate trust rules; positive/negative source-attribution E2E remains missing |
 | Recovery, update, backup, rollback | Documented and exercised VM lifecycle procedures | Update and recovery guidance is documented; encrypted backup/restore and live rollback drills remain unaccepted |
 | Security workflows and fix-aware Snyk gate | Exact-image reports, SBOMs, source analysis, gate behavior tests | Configured locally with workflow and gate regression coverage; hosted CI must verify the current workflow change before this is accepted |
-| Release automation | Version/changelog validation, exact-candidate SBOM and Snyk gate, `linux/amd64` publish, and GitHub release | Release workflow and local regression tests are present; no hosted release has been performed, so publishing is not accepted yet |
+| Release automation | Version/changelog validation, exact-candidate SBOM and Snyk gate, native AMD64/ARM64 publish with manifest merge, and GitHub release | Release workflow and local regression tests are present; no hosted release has been performed, so publishing is not accepted yet |
 | Scheduled base/component rebuilds | Scheduled rebuild, exact-image scan, and promotion only after the required checks | Not complete: the nightly security schedule runs scans only; no scheduled rebuild/promotion job is implemented |
 
 ## 9. Documentation and evidence rules

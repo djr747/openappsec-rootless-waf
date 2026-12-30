@@ -56,22 +56,31 @@ version.
    findings), while a missing status or exits `2`/`3` fail the job. A missing
    report, scan error, or blocking finding stops the pipeline before a tag,
    release, or registry push.
-3. `publish-and-release` creates or verifies the release tag before any image
+3. `prepare-release-tag` creates or verifies the release tag before any image
    push. An existing tag must fetch and resolve to `RELEASE_REF`; a mismatch
-   stops the job before the registry push. It then builds and pushes the
-   `linux/amd64` image only after that gate passes. Stable releases publish `X.Y.Z`, `X.Y`, `X`, and
-   `latest`; prereleases do not update `latest`. Buildx provenance is enabled
-   for the published image. The workflow generates both SBOMs from the
-   published digest before creating the GitHub release, passes them as release
-   assets in the same `gh release create --verify-tag` call, and uses notes
-   extracted directly from `CHANGELOG.md`, rather than dropping commits through
-   a commit-type filter. The create step refuses an existing release and does
-   not use `--clobber`.
+   stops the pipeline before either architecture is pushed.
+   `publish-amd64` and `publish-arm64` then build and push native per-architecture
+   images to `amd64-$VERSION_NUMBER` and `arm64-$VERSION_NUMBER`, with separate
+   GHA cache scopes and Buildx provenance. AMD64 uses the pinned upstream
+   `agent-unified` image; ARM64 builds the same OpenAppSec 1.1.38 source commit
+   from `config/image-build.env`, avoiding an unverified older ARM64 beta.
+   `publish-and-release` merges those two published image indexes with
+   `docker buildx imagetools create`, verifies that exactly `linux/amd64` and
+   `linux/arm64` are present, and checks the published digest against the
+   metadata produced by the merge. Stable releases publish `X.Y.Z`, `X.Y`, `X`,
+   and `latest`; prereleases do not update `latest`. No QEMU multi-platform
+   build or duplicate tag push is used. The workflow generates both SBOMs from
+   the published digest before creating the GitHub release, passes them as
+   release assets in the same `gh release create --verify-tag` call, and uses
+   notes extracted directly from `CHANGELOG.md`, rather than dropping commits
+   through a commit-type filter. The create step refuses an existing release and
+   does not use `--clobber`.
 
-The image is published to `ghcr.io/djr747/openappsec-rootless-waf`. The release
-workflow needs `contents: write` and `packages: write` on the GitHub token. The
-DHI pull credentials and `SNYK_TOKEN` are required repository Actions secrets;
-no credential is stored in the repository. Cosign keys are not required for this
+The image is published to `ghcr.io/djr747/openappsec-rootless-waf`. The tag-preparation
+and final release jobs need `contents: write`; the architecture publishers and final
+job need `packages: write`. Other jobs retain read-only token permissions. The DHI
+pull credentials and `SNYK_TOKEN` are required repository Actions secrets; no
+credential is stored in the repository. Cosign keys are not required for this
 pipeline because Buildx provenance is used instead.
 
 ## Deployment and rollback
@@ -87,9 +96,10 @@ release fails before the GitHub release is created, inspect the workflow logs
 and retry only after correcting the cause. If the image push succeeded but the
 release creation failed, verify the registry state before retrying. A tag-only
 partial state—including one left by a failed image build after tag creation—is
-completed with `workflow_dispatch`; the publish step fetches and verifies the
-existing tag before pushing the image. If both the tag and GitHub release
-already exist, the run is a no-op and does not overwrite or repair release assets.
+completed with `workflow_dispatch`; `prepare-release-tag` fetches and verifies
+the existing tag before either native architecture publisher runs. If both the
+tag and GitHub release already exist, the run is a no-op and does not overwrite
+or repair release assets.
 
 ## Important files
 

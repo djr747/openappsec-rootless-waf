@@ -90,10 +90,16 @@ class DeploymentDocumentationTests(unittest.TestCase):
         for value in (
             "DOCKER_BUILDX=1",
             "DOCKER_PLATFORMS=linux/amd64",
+            "DOCKER_PLATFORMS=linux/arm64",
             "DOCKER_PUSH=1",
-            "--preserve-env=DOCKER_BUILDX,DOCKER_PLATFORMS,DOCKER_PUSH",
+            "DOCKER_PROVENANCE=true",
+            "--preserve-env=DOCKER_BUILDX,DOCKER_PLATFORMS,DOCKER_PUSH,DOCKER_PROVENANCE",
+            "amd64-REPLACE_WITH_VERSION",
+            "arm64-REPLACE_WITH_VERSION",
+            "docker buildx imagetools create",
         ):
             self.assertIn(value, buildx)
+        self.assertNotIn("DOCKER_PLATFORMS=linux/amd64,linux/arm64", buildx)
 
     def test_runbook_pins_source_checkout(self):
         guide = (ROOT / "docs/virtual-machine.md").read_text()

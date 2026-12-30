@@ -30,7 +30,7 @@ set +a
 : "${GO_BUILD:?GO_BUILD is required in config/image-build.env}"
 args=(--build-arg "GO_BUILD=$GO_BUILD")
 if [[ $target == waf ]]; then
-    for name in OPENAPPSEC_SOURCE DHI_BUILD DHI_RUNTIME \
+    for name in OPENAPPSEC_SOURCE_AMD64 OPENAPPSEC_SOURCE_ARM64 OPENAPPSEC_SOURCE_REPOSITORY DHI_BUILD DHI_RUNTIME \
         CROWDSEC_BOUNCER_VERSION CROWDSEC_LUA_VERSION \
         CROWDSEC_BOUNCER_SHA256 CROWDSEC_LUA_SHA256 \
         LUA_RESTY_CORE_VERSION LUA_RESTY_LRUCACHE_VERSION \
@@ -45,7 +45,9 @@ if [[ $target == waf ]]; then
         }
     done
     args+=(
-        --build-arg "OPENAPPSEC_SOURCE=$OPENAPPSEC_SOURCE"
+        --build-arg "OPENAPPSEC_SOURCE_AMD64=$OPENAPPSEC_SOURCE_AMD64"
+        --build-arg "OPENAPPSEC_SOURCE_ARM64=$OPENAPPSEC_SOURCE_ARM64"
+        --build-arg "OPENAPPSEC_SOURCE_REPOSITORY=$OPENAPPSEC_SOURCE_REPOSITORY"
         --build-arg "DHI_BUILD=$DHI_BUILD"
         --build-arg "DHI_RUNTIME=$DHI_RUNTIME"
         --build-arg "CROWDSEC_BOUNCER_VERSION=$CROWDSEC_BOUNCER_VERSION"
@@ -91,9 +93,17 @@ if [[ $target == waf ]]; then
     attachment_context=(--build-context "attachment-source=$cleanup_context/attachment")
 fi
 
-# Buildx is opt-in for release publishing. The default path remains the
-# existing single-image docker build used by local development and CI.
+# Buildx is opt-in for release publishing and CI artifacts. The default path
+# remains the existing single-image docker build used by local development.
 build=(docker build --pull)
+if [[ ${DOCKER_BUILDX:-0} != 1 ]]; then
+    for name in DOCKER_METADATA_FILE DOCKER_CACHE_FROM DOCKER_CACHE_TO DOCKER_OUTPUT_FILE DOCKER_PROVENANCE; do
+        if [[ -n ${!name:-} ]]; then
+            printf '%s requires DOCKER_BUILDX=1\n' "$name" >&2
+            exit 2
+        fi
+    done
+fi
 if [[ ${DOCKER_BUILDX:-0} == 1 ]]; then
     [[ -n ${DOCKER_PLATFORMS:-} ]] || {
         printf 'DOCKER_PLATFORMS is required when DOCKER_BUILDX=1\n' >&2
@@ -103,22 +113,59 @@ if [[ ${DOCKER_BUILDX:-0} == 1 ]]; then
         0|1) ;;
         *) printf 'DOCKER_PUSH must be 0 or 1\n' >&2; exit 2 ;;
     esac
-    if [[ ${DOCKER_PUSH:-0} == 0 && "$DOCKER_PLATFORMS" == *,* ]]; then
+    if [[ -n ${DOCKER_OUTPUT_FILE:-} ]]; then
+        if [[ ${DOCKER_PUSH:-0} == 1 ]]; then
+            printf 'DOCKER_OUTPUT_FILE cannot be combined with DOCKER_PUSH=1\n' >&2
+            exit 2
+        fi
+        if [[ "$DOCKER_PLATFORMS" == *,* ]]; then
+            printf 'DOCKER_OUTPUT_FILE requires a single-platform build\n' >&2
+            exit 2
+        fi
+    elif [[ ${DOCKER_PUSH:-0} == 0 && "$DOCKER_PLATFORMS" == *,* ]]; then
         printf 'DOCKER_PUSH=0 cannot be used with multi-platform builds (--load does not support manifest lists)\n' >&2
         exit 2
     fi
+    provenance=${DOCKER_PROVENANCE:-}
+    if [[ -z $provenance ]]; then
+        if [[ ${DOCKER_PUSH:-0} == 1 ]]; then
+            provenance=true
+        else
+            provenance=false
+        fi
+    fi
+    case $provenance in
+        true|false) ;;
+        *) printf 'DOCKER_PROVENANCE must be true or false\n' >&2; exit 2 ;;
+    esac
+    if [[ -n ${DOCKER_OUTPUT_FILE:-} && $provenance != false ]]; then
+        printf 'DOCKER_OUTPUT_FILE requires DOCKER_PROVENANCE=false\n' >&2
+        exit 2
+    fi
     build=(docker buildx build --pull --platform "$DOCKER_PLATFORMS")
-    if [[ ${DOCKER_PUSH:-0} == 1 ]]; then
-        build+=(--push --provenance=true)
+    if [[ -n ${DOCKER_OUTPUT_FILE:-} ]]; then
+        build+=(--output "type=docker,dest=$DOCKER_OUTPUT_FILE")
+    elif [[ ${DOCKER_PUSH:-0} == 1 ]]; then
+        build+=(--push)
     else
         build+=(--load)
+    fi
+    build+=(--provenance="$provenance")
+    if [[ -n ${DOCKER_CACHE_FROM:-} ]]; then
+        read -r -a cache_from <<< "$DOCKER_CACHE_FROM"
+        for cache_entry in "${cache_from[@]}"; do
+            build+=(--cache-from "$cache_entry")
+        done
+    fi
+    if [[ -n ${DOCKER_CACHE_TO:-} ]]; then
+        read -r -a cache_to <<< "$DOCKER_CACHE_TO"
+        for cache_entry in "${cache_to[@]}"; do
+            build+=(--cache-to "$cache_entry")
+        done
     fi
     if [[ -n ${DOCKER_METADATA_FILE:-} ]]; then
         build+=(--metadata-file "$DOCKER_METADATA_FILE")
     fi
-elif [[ -n ${DOCKER_METADATA_FILE:-} ]]; then
-    printf 'DOCKER_METADATA_FILE requires DOCKER_BUILDX=1\n' >&2
-    exit 2
 fi
 
 tags=()

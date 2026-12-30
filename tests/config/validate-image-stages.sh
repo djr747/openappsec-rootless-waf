@@ -56,7 +56,7 @@ if grep -Eq '^(DHI_BUILD|DHI_RUNTIME|GO_BUILD)=.*@sha256:' "$inputs"; then
     exit 1
 fi
 grep -Fq 'docker build --pull' "$repo/scripts/image/build.sh"
-if grep -Eq '^ARG (GO_BUILD|OPENAPPSEC_SOURCE|DHI_BUILD|DHI_RUNTIME)=' "$dockerfile"; then
+if grep -Eq '^ARG (GO_BUILD|OPENAPPSEC_SOURCE_AMD64|OPENAPPSEC_SOURCE_ARM64|OPENAPPSEC_SOURCE_REPOSITORY|DHI_BUILD|DHI_RUNTIME)=' "$dockerfile"; then
     printf 'image references must be supplied by config/image-build.env, not Dockerfile defaults\n' >&2
     exit 1
 fi

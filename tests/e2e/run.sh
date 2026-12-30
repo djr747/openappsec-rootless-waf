@@ -121,11 +121,9 @@ inspection_ready() {
     if [[ $WAF_TEST_KIND == custom ]]; then
         waf_status "$waf" registration 2>/dev/null
     else
-        docker exec "$waf" sh -ec '
-            test -s /etc/cp/conf/waap/waap.policy
-            test -S /dev/shm/check-point/cp-nano-attachment-registration
-            test -S /dev/shm/check-point/cp-nano-http-transaction-handler-1
-        '
+        docker exec "$waf" /usr/bin/test -s /etc/cp/conf/waap/waap.policy &&
+            docker exec "$waf" /usr/bin/test -S /dev/shm/check-point/cp-nano-attachment-registration &&
+            docker exec "$waf" /usr/bin/test -S /dev/shm/check-point/cp-nano-http-transaction-handler-1
     fi
 }
 
@@ -202,12 +200,8 @@ run_case() {
         bash "$fixture/assert-metrics.sh" "$waf" "$network" fog "$variant"
         waf_status "$waf" ipc
     else
-        docker exec "$waf" sh -ec '
-            set -- /dev/shm/__cp_nano_rx_shared_memory_*__
-            test -f "$1"
-            set -- /dev/shm/__cp_nano_tx_shared_memory_*__
-            test -f "$1"
-        '
+        test -n "$(docker exec "$waf" /bin/busybox find /dev/shm -maxdepth 1 -type f -name '__cp_nano_rx_shared_memory_*__' -print -quit)" &&
+            test -n "$(docker exec "$waf" /bin/busybox find /dev/shm -maxdepth 1 -type f -name '__cp_nano_tx_shared_memory_*__' -print -quit)"
     fi
     docker rm -f "$waf" >/dev/null
     waf=''

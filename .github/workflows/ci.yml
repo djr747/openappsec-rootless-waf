@@ -152,61 +152,117 @@ jobs:
           bash scripts/image/build.sh status-ui "$STATUS_UI_TEST_IMAGE"
           bash tests/ui/run.sh
 
-  waf-image-build:
-    name: Build hardened WAF container
+  waf-image-build-amd64:
+    name: Build hardened WAF container (amd64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Connect rootless Docker to the runner's systemd user bus
+      - name: Verify native AMD64 Docker
         run: |
-          uid=$(id -u)
-          bus="/run/user/$uid/bus"
-          if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
-          test -S "$bus"
-          export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
-          systemctl --user show --property=ControlGroup --value
-          printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
-      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
-        with:
-          version: v29.10.2
-          rootless: true
-          set-host: true
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
       - name: Log in to Docker Hardened Images
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DOCKER_HUB_RO_USER }}
           password: ${{ secrets.DOCKER_HUB_RO_PAT }}
-      - name: Build the complete WAF container image
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and export the AMD64 WAF image
+        env:
+          DOCKER_BUILDX: '1'
+          DOCKER_PLATFORMS: linux/amd64
+          DOCKER_PUSH: '0'
+          DOCKER_PROVENANCE: 'false'
+          DOCKER_CACHE_FROM: type=gha,scope=waf-amd64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=waf-amd64,ignore-error=true
+          DOCKER_OUTPUT_FILE: ${{ runner.temp }}/waf-image-amd64.tar
         run: |
-          bash scripts/image/build.sh waf openappsec-rootless-waf:ci
-          docker save openappsec-rootless-waf:ci -o "$RUNNER_TEMP/waf-image.tar"
-      - name: Verify the in-image native ACME client
+          set -Eeuo pipefail
+          bash scripts/image/build.sh waf openappsec-rootless-waf:ci-amd64
+          test -s "$RUNNER_TEMP/waf-image-amd64.tar"
+      - name: Verify the AMD64 image artifact
         run: |
-          docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci --version
-          test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci)" = 65532:65532
+          set -Eeuo pipefail
+          docker load -i "$RUNNER_TEMP/waf-image-amd64.tar"
+          docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci-amd64 --version
+          test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci-amd64)" = 65532:65532
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: custom-waf-image
-          path: ${{ runner.temp }}/waf-image.tar
+          name: custom-waf-image-amd64
+          path: ${{ runner.temp }}/waf-image-amd64.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  waf-image-build-arm64:
+    name: Build hardened WAF container (arm64)
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify native ARM64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "aarch64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and export the ARM64 WAF image
+        env:
+          DOCKER_BUILDX: '1'
+          DOCKER_PLATFORMS: linux/arm64
+          DOCKER_PUSH: '0'
+          DOCKER_PROVENANCE: 'false'
+          DOCKER_CACHE_FROM: type=gha,scope=waf-arm64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=waf-arm64,ignore-error=true
+          DOCKER_OUTPUT_FILE: ${{ runner.temp }}/waf-image-arm64.tar
+        run: |
+          set -Eeuo pipefail
+          bash scripts/image/build.sh waf openappsec-rootless-waf:ci-arm64
+          test -s "$RUNNER_TEMP/waf-image-arm64.tar"
+      - name: Verify the ARM64 image artifact
+        run: |
+          set -Eeuo pipefail
+          docker load -i "$RUNNER_TEMP/waf-image-arm64.tar"
+          docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci-arm64 --version
+          test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci-arm64)" = 65532:65532
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: custom-waf-image-arm64
+          path: ${{ runner.temp }}/waf-image-arm64.tar
           if-no-files-found: error
           retention-days: 1
 
   waf-enforcement-e2e:
-    name: WAF enforcement and metrics integration tests
-    needs: waf-image-build
+    name: WAF enforcement and metrics integration tests (amd64)
+    needs: waf-image-build-amd64
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: custom-waf-image
+          name: custom-waf-image-amd64
           path: ${{ runner.temp }}
       - name: Connect rootless Docker to the runner's systemd user bus
         run: |
@@ -222,17 +278,83 @@ jobs:
           version: v29.10.2
           rootless: true
           set-host: true
-      - name: Load the exact image built by CI
-        run: docker load -i "$RUNNER_TEMP/waf-image.tar"
+      - name: Verify native AMD64 rootless Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+      - name: Load and verify the exact AMD64 image built by CI
+        run: |
+          set -Eeuo pipefail
+          docker load -i "$RUNNER_TEMP/waf-image-amd64.tar"
+          docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci-amd64 --version
+          test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci-amd64)" = 65532:65532
       - name: Verify real open-appsec enforcement and metrics
         env:
-          WAF_TEST_IMAGE: openappsec-rootless-waf:ci
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci-amd64
         run: bash tests/e2e/run.sh
       - name: Verify the shipped multi-host NGINX examples
         env:
-          WAF_TEST_IMAGE: openappsec-rootless-waf:ci
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci-amd64
         run: bash tests/config/validate-nginx-examples.sh
       - name: Verify CrowdSec decisions in the real NGINX bouncer
         env:
-          WAF_TEST_IMAGE: openappsec-rootless-waf:ci
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci-amd64
+        run: bash tests/crowdsec/run.sh
+
+  waf-enforcement-e2e-arm64:
+    name: WAF enforcement and metrics integration tests (arm64)
+    needs: waf-image-build-arm64
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: custom-waf-image-arm64
+          path: ${{ runner.temp }}
+      - name: Verify native ARM64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "aarch64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
+      - name: Connect rootless Docker to the runner's systemd user bus
+        run: |
+          uid=$(id -u)
+          bus="/run/user/$uid/bus"
+          if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
+          test -S "$bus"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+          systemctl --user show --property=ControlGroup --value
+          printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: v29.10.2
+          rootless: true
+          set-host: true
+      - name: Verify native ARM64 rootless Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "aarch64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
+      - name: Load and verify the exact ARM64 image built by CI
+        run: |
+          set -Eeuo pipefail
+          docker load -i "$RUNNER_TEMP/waf-image-arm64.tar"
+          docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci-arm64 --version
+          test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci-arm64)" = 65532:65532
+      - name: Verify real open-appsec enforcement and metrics
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci-arm64
+        run: bash tests/e2e/run.sh
+      - name: Verify the shipped multi-host NGINX examples
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci-arm64
+        run: bash tests/config/validate-nginx-examples.sh
+      - name: Verify CrowdSec decisions in the real NGINX bouncer
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:ci-arm64
         run: bash tests/crowdsec/run.sh

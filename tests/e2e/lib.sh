@@ -25,6 +25,7 @@ waf_handler_logs() {
     if [[ ${WAF_TEST_KIND:-reference} == custom ]]; then
         waf_status "$1" handler-log
     else
-        docker exec "$1" sh -c 'cat /var/log/nano_agent/cp-nano-http-transaction-handler.log*'
+        docker exec "$1" /bin/busybox find /var/log/nano_agent -maxdepth 1 -type f \
+            -name 'cp-nano-http-transaction-handler.log*' -exec /bin/busybox cat {} +
     fi
 }

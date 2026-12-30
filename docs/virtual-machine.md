@@ -104,16 +104,31 @@ cd /opt/waf
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" bash /opt/waf/scripts/image/build.sh waf openappsec-rootless-waf:deployment
 ```
 
-Ordinary local builds use `docker build --pull`. For the linux/amd64 release path, set and pass all required Buildx inputs explicitly; registry authentication and push authorization are required. Replace the image tag with the reviewed release tag:
+Ordinary local builds use `docker build --pull`. The hosted CI and Release workflows
+use separate native Buildx jobs; ARM64 is built only for pull requests and pushes to
+`main`, and each cached job has its own GHA cache scope. Do not replace that path
+with one local multi-platform push: it would require emulation and would not validate
+the native ARM64 build.
+
+For a manual architecture-specific push, use the matching native runner and an
+architecture-specific tag. This example is AMD64; on native ARM64 use
+`DOCKER_PLATFORMS=linux/arm64` and the `arm64-REPLACE_WITH_VERSION` tag instead:
 
 ```bash
 export DOCKER_BUILDX=1
 export DOCKER_PLATFORMS=linux/amd64
 export DOCKER_PUSH=1
-sudo -u waf-runtime --preserve-env=DOCKER_BUILDX,DOCKER_PLATFORMS,DOCKER_PUSH \
+export DOCKER_PROVENANCE=true
+sudo -u waf-runtime --preserve-env=DOCKER_BUILDX,DOCKER_PLATFORMS,DOCKER_PUSH,DOCKER_PROVENANCE \
   env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" \
-  bash /opt/waf/scripts/image/build.sh waf ghcr.io/djr747/openappsec-rootless-waf:REPLACE_WITH_VERSION
+  bash /opt/waf/scripts/image/build.sh waf ghcr.io/djr747/openappsec-rootless-waf:amd64-REPLACE_WITH_VERSION
 ```
+
+The hosted release merges the `amd64-REPLACE_WITH_VERSION` and
+`arm64-REPLACE_WITH_VERSION` images with `docker buildx imagetools create`, then
+verifies both platforms before publishing the public aliases. A manual
+two-architecture release must use the same manifest merge and verification;
+GHA cache variables are workflow-only and are not needed for a local build.
 
 Do not use `DOCKER_PUSH=1` for an unreviewed local build. The script uses the values in `config/image-build.env`. DHI and Go tags remain mutable versioned tags so routine rebuilds can pick up newly published base fixes. The NGINX source version/checksum and matching attachment revision are separately recorded in that external input file and passed to the build; review those against NGINX's stable release page and the attachment repository before updating them.
 

@@ -278,38 +278,23 @@ jobs:
         if: always()
         run: python3 scripts/snyk_container_gate.py snyk-release-candidate.json
 
-  publish-and-release:
-    name: Publish the image and GitHub release
+  prepare-release-tag:
+    name: Prepare and verify the release tag
     needs: [validate-release, build-and-scan-candidate]
     if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     permissions:
       contents: write
-      packages: write
     env:
-      REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
       VERSION_NUMBER: ${{ needs.validate-release.outputs.version-number }}
       RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
       TAG_EXISTS: ${{ needs.validate-release.outputs.tag-exists }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.validate-release.outputs.release-ref }}
           fetch-depth: 0
-      - uses: docker/setup-buildx-action@f87e599a6d745a1dcb8d963f497069 # v4.4.1
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Log in to Docker Hardened Images
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: dhi.io
-          username: ${{ secrets.DOCKER_HUB_RO_USER }}
-          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
       - name: Create or verify the release tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -329,38 +314,220 @@ jobs:
             tagged_commit="$(git rev-parse --verify "refs/tags/ci-publish-pin^{commit}")"
             test "$tagged_commit" = "$RELEASE_REF"
           fi
-      - name: Build and push the release image
-        id: build
+
+  publish-amd64:
+    name: Publish the AMD64 release image
+    needs: [validate-release, build-and-scan-candidate, prepare-release-tag]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
+      VERSION_NUMBER: ${{ needs.validate-release.outputs.version-number }}
+      RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.validate-release.outputs.release-ref }}
+          persist-credentials: false
+      - name: Verify native AMD64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and push the AMD64 release image
         env:
           DOCKER_BUILDX: '1'
           DOCKER_PUSH: '1'
           DOCKER_PLATFORMS: linux/amd64
-          DOCKER_METADATA_FILE: ${{ runner.temp }}/build-metadata.json
+          DOCKER_PROVENANCE: 'true'
+          DOCKER_CACHE_FROM: type=gha,scope=release-waf-amd64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-amd64,ignore-error=true
         run: |
           set -Eeuo pipefail
-          major="${VERSION_NUMBER%%.*}"
-          remainder="${VERSION_NUMBER#*.}"
-          minor="${remainder%%.*}"
-          image="$REGISTRY_IMAGE:$VERSION_NUMBER"
-          tags="$image"
+          test "$(git rev-parse HEAD)" = "$RELEASE_REF"
+          bash scripts/image/build.sh waf "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER"
+
+  publish-arm64:
+    name: Publish the ARM64 release image
+    needs: [validate-release, build-and-scan-candidate, prepare-release-tag]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
+      VERSION_NUMBER: ${{ needs.validate-release.outputs.version-number }}
+      RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.validate-release.outputs.release-ref }}
+          persist-credentials: false
+      - name: Verify native ARM64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "aarch64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and push the ARM64 release image
+        env:
+          DOCKER_BUILDX: '1'
+          DOCKER_PUSH: '1'
+          DOCKER_PLATFORMS: linux/arm64
+          DOCKER_PROVENANCE: 'true'
+          DOCKER_CACHE_FROM: type=gha,scope=release-waf-arm64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-arm64,ignore-error=true
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_REF"
+          bash scripts/image/build.sh waf "$REGISTRY_IMAGE:arm64-$VERSION_NUMBER"
+
+  publish-and-release:
+    name: Merge release manifests and publish the GitHub release
+    needs: [validate-release, build-and-scan-candidate, prepare-release-tag, publish-amd64, publish-arm64]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.publish-amd64.result == 'success' && needs.publish-arm64.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      packages: write
+    env:
+      REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
+      VERSION_NUMBER: ${{ needs.validate-release.outputs.version-number }}
+      RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.validate-release.outputs.release-ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge per-architecture images into release tags
+        id: manifest
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_REF"
+          for architecture in amd64 arm64; do
+            docker buildx imagetools inspect --format '{{json .Manifest}}' \
+              "$REGISTRY_IMAGE:$architecture-$VERSION_NUMBER" \
+              > "$RUNNER_TEMP/source-$architecture.json"
+          done
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          for architecture in ("amd64", "arm64"):
+              path = Path(os.environ["RUNNER_TEMP"]) / f"source-{architecture}.json"
+              manifest = json.loads(path.read_text(encoding="utf-8"))
+              platforms = {
+                  (entry.get("platform", {}).get("os"), entry.get("platform", {}).get("architecture"))
+                  for entry in manifest.get("manifests", [])
+                  if entry.get("platform", {}).get("os") == "linux"
+              }
+              expected = {("linux", architecture)}
+              if platforms != expected:
+                  raise SystemExit(f"Expected only linux/{architecture}; got {sorted(platforms)}")
+          PY
+          tags=(--tag "$REGISTRY_IMAGE:$VERSION_NUMBER")
           if [[ "$VERSION_NUMBER" != *-* ]]; then
-            tags="$tags $REGISTRY_IMAGE:$major.$minor $REGISTRY_IMAGE:$major $REGISTRY_IMAGE:latest"
+            major="${VERSION_NUMBER%%.*}"
+            remainder="${VERSION_NUMBER#*.}"
+            minor="${remainder%%.*}"
+            tags+=(--tag "$REGISTRY_IMAGE:$major.$minor")
+            tags+=(--tag "$REGISTRY_IMAGE:$major")
+            tags+=(--tag "$REGISTRY_IMAGE:latest")
           fi
-          export DOCKER_TAGS="$tags"
-          bash scripts/image/build.sh waf "$image"
+          docker buildx imagetools create "${tags[@]}" \
+            --metadata-file "$RUNNER_TEMP/release-manifest-metadata.json" \
+            "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER" \
+            "$REGISTRY_IMAGE:arm64-$VERSION_NUMBER"
           python3 - <<'PY'
           import json
           import os
           from pathlib import Path
           import re
 
-          metadata = json.loads(Path(os.environ["DOCKER_METADATA_FILE"]).read_text(encoding="utf-8"))
+          metadata = json.loads(Path(os.environ["RUNNER_TEMP"], "release-manifest-metadata.json").read_text(encoding="utf-8"))
           descriptor = metadata.get("containerimage.descriptor") or {}
           digest = metadata.get("containerimage.digest") or descriptor.get("digest")
           if not digest or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-              raise SystemExit("Buildx metadata did not contain a valid containerimage.digest")
+              raise SystemExit("imagetools metadata did not contain a valid containerimage.digest")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
               stream.write(f"digest={digest}\n")
+          PY
+      - name: Verify merged multi-architecture manifest
+        env:
+          IMAGE: ${{ env.REGISTRY_IMAGE }}:$VERSION_NUMBER
+          EXPECTED_DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: |
+          set -Eeuo pipefail
+          docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE" > "$RUNNER_TEMP/release-manifest.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+
+          manifest = json.loads(Path(os.environ["RUNNER_TEMP"], "release-manifest.json").read_text(encoding="utf-8"))
+          platforms = set()
+          for entry in manifest.get("manifests", []):
+              platform = entry.get("platform", {})
+              if platform.get("os") == "linux":
+                  platforms.add((platform.get("os"), platform.get("architecture")))
+          expected = {("linux", "amd64"), ("linux", "arm64")}
+          if platforms != expected:
+              raise SystemExit(f"Expected linux/amd64 and linux/arm64; got {sorted(platforms)}")
+          digest = manifest.get("digest", "")
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit("Published manifest did not include a valid digest")
+          if digest != os.environ["EXPECTED_DIGEST"]:
+              raise SystemExit("Published manifest digest does not match imagetools metadata")
+          print("Verified manifest platforms: linux/amd64, linux/arm64")
           PY
       - name: Render changelog-driven release notes
         run: |
@@ -370,24 +537,24 @@ jobs:
             printf '```bash\n'
             printf 'docker pull %s:%s\n' "$REGISTRY_IMAGE" "$VERSION_NUMBER"
             printf '```\n\n'
-            printf 'Architectures: linux/amd64.\n'
-            printf 'Image digest: %s@%s\n' "$REGISTRY_IMAGE" "${{ steps.build.outputs.digest }}"
+            printf 'Architectures: linux/amd64, linux/arm64.\n'
+            printf 'Image digest: %s@%s\n' "$REGISTRY_IMAGE" "${{ steps.manifest.outputs.digest }}"
             printf 'SPDX and CycloneDX SBOMs are attached to this release.\n'
           } >> RELEASE_NOTES.md
       - name: Generate SBOMs from the published image digest
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
         with:
-          image: ${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}
+          image: ${{ env.REGISTRY_IMAGE }}@${{ steps.manifest.outputs.digest }}
           format: spdx-json
           output-file: sbom-${{ needs.validate-release.outputs.version-number }}.spdx.json
       - name: Generate CycloneDX SBOM from the published image digest
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
         with:
-          image: ${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}
+          image: ${{ env.REGISTRY_IMAGE }}@${{ steps.manifest.outputs.digest }}
           format: cyclonedx-json
           output-file: sbom-${{ needs.validate-release.outputs.version-number }}.cyclonedx.json
       - name: Set up Snyk CLI
-        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master as of 2026-12-27
+        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce
         with:
           snyk-version: v1.1310.0
       - name: Scan the published image with Snyk Container
@@ -397,7 +564,7 @@ jobs:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         run: |
           set +e
-          snyk container test "${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}" \
+          snyk container test "${REGISTRY_IMAGE}@${{ steps.manifest.outputs.digest }}" \
             --json-file-output=snyk-published.json \
             --org="${{ secrets.SNYK_ORG }}"
           scan_exit=$?
