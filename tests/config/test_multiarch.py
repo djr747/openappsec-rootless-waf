@@ -59,6 +59,9 @@ class MultiArchitectureImageTests(unittest.TestCase):
         dockerfile = (ROOT / "docker/waf/Dockerfile").read_text(encoding="utf-8")
         stage = dockerfile.split("AS openappsec-arm64-source", 1)[1].split("\nFROM ", 1)[0]
         self.assertIn("hiredis-dev", stage)
+        self.assertIn("redis-8.12-server redis-8.12-tools", stage)
+        self.assertIn("test -x /usr/bin/redis-server", stage)
+        self.assertIn("test -x /usr/bin/redis-cli", stage)
         self.assertNotRegex(stage, r"(?<![A-Za-z0-9_-])redis(?![A-Za-z0-9_-])")
 
     def test_build_script_forwards_all_architecture_inputs(self):
