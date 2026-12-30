@@ -180,6 +180,7 @@ if [[ ${DOCKER_BUILDX:-0} == 1 ]]; then
         build+=(--load)
     fi
     build+=(--provenance="$provenance")
+    # Cache entries are whitespace-delimited, single-line, and must not contain spaces.
     if [[ -n ${DOCKER_CACHE_FROM:-} ]]; then
         read -r -a cache_from <<< "$DOCKER_CACHE_FROM"
         for cache_entry in "${cache_from[@]}"; do

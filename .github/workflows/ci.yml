@@ -133,6 +133,7 @@ jobs:
           persist-credentials: false
       - name: Connect rootless Docker to the runner's systemd user bus
         run: |
+          set -Eeuo pipefail
           uid=$(id -u)
           bus="/run/user/$uid/bus"
           if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
@@ -330,6 +331,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Connect rootless Docker to the runner's systemd user bus
         run: |
+          set -Eeuo pipefail
           uid=$(id -u)
           bus="/run/user/$uid/bus"
           if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
@@ -394,6 +396,7 @@ jobs:
           test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
       - name: Connect rootless Docker to the runner's systemd user bus
         run: |
+          set -Eeuo pipefail
           uid=$(id -u)
           bus="/run/user/$uid/bus"
           if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi

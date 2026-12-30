@@ -7,11 +7,21 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def job_block(text: str, name: str) -> str:
-    match = re.search(
-        rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  \S|\Z)",
-        text,
+    lines = text.splitlines()
+    try:
+        jobs_start = lines.index("jobs:")
+        start = lines.index(f"  {name}:", jobs_start + 1)
+    except ValueError:
+        return ""
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[index])
+        ),
+        len(lines),
     )
-    return match.group(1) if match else ""
+    return "\n".join(lines[start:end])
 
 
 class CIMultiArchitectureTests(unittest.TestCase):

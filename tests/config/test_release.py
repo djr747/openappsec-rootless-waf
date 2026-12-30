@@ -69,6 +69,23 @@ class ReleaseMetadataTests(unittest.TestCase):
                 )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_release_script_rejects_impossible_changelog_date(self) -> None:
+        script = ROOT / "scripts/release.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "VERSION").write_text("1.2.3\n")
+            (root / "CHANGELOG.md").write_text(
+                "# Changelog\n\n## [v1.2.3] - 2026-02-31\n\n### Fixed\n- invalid date fixture\n"
+            )
+            result = subprocess.run(
+                [sys.executable, str(script), "validate", "--version-file", str(root / "VERSION"), "--changelog", str(root / "CHANGELOG.md")],
+                cwd=root,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("invalid calendar date", result.stderr)
+
     def test_workflows_use_release_readiness_and_changelog_driven_release(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("release-readiness:", ci)
@@ -84,13 +101,20 @@ class ReleaseMetadataTests(unittest.TestCase):
             "gh release create",
             "packages: write",
             "DOCKER_BUILDX: '1'",
-            "DOCKER_PUSH: '1'",
+            "DOCKER_PUSH: '0'",
+            "docker push",
             "snyk-version: v1.1310.0",
             "containerimage.digest",
+            "release-amd64-image",
+            "release-arm64-image",
         ):
             self.assertIn(required, release)
         self.assertNotIn("HEAD~1", release)
         self.assertNotIn("generate_release_notes: true", release)
+        self.assertNotIn("published_scan", release)
+        self.assertNotIn("snyk container test", release)
+
+
     def test_release_scan_rejects_execution_errors_before_publish(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("id: container_scan", release)
@@ -98,10 +122,14 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("Validate Snyk scan execution", release)
         self.assertIn("0|1", release)
         self.assertIn("exit 1", release)
-        self.assertLess(
-            release.index("Validate Snyk scan execution"),
-            release.index("Build and push the AMD64 release image"),
-        )
+        for architecture in ("AMD64", "ARM64"):
+            scan = release.index(f"- name: Scan the exact {architecture} image with Snyk Container")
+            validation = release.index("- name: Validate Snyk scan execution", scan)
+            push = release.index(f"- name: Push the exact scanned {architecture} image")
+            self.assertLess(scan, validation)
+            self.assertLess(validation, push)
+
+
     def test_manual_recovery_pins_tagged_source_and_skips_published_releases(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         for required in (
@@ -114,17 +142,21 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertIn(required, release)
     def test_release_jobs_require_successful_prerequisites(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        build_if = release.split("  build-and-scan-candidate:", 1)[1].split("    runs-on:", 1)[0]
+        build_if = release.split("  build-and-scan-amd64:\n", 1)[1].split("    runs-on:", 1)[0]
+        arm_build_if = release.split("  build-and-scan-arm64:\n", 1)[1].split("    runs-on:", 1)[0]
         publish_if = release.split("  publish-amd64:\n", 1)[1].split("    runs-on:", 1)[0]
         self.assertIn("needs.validate-release.result == 'success'", build_if)
+        self.assertIn("needs.publish-openappsec-arm64.result == 'success'", arm_build_if)
         self.assertIn("needs.validate-release.result == 'success'", publish_if)
-        self.assertIn("needs.build-and-scan-candidate.result == 'success'", publish_if)
+        self.assertIn("needs.build-and-scan-amd64.result == 'success'", publish_if)
+
 
     def test_existing_tag_is_verified_before_image_push(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         tag_step = release.index("- name: Create or verify the release tag")
-        build_step = release.index("- name: Build and push the AMD64 release image")
-        self.assertLess(tag_step, build_step)
+        push_step = release.index("- name: Push the exact scanned AMD64 image")
+        self.assertLess(tag_step, push_step)
+
 
     def test_publish_rechecks_existing_tag_from_remote(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
@@ -134,14 +166,18 @@ class ReleaseMetadataTests(unittest.TestCase):
 
     def test_sboms_are_generated_before_release_creation(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        generate = release.index("- name: Generate SBOMs from the published image digest")
         create = release.index("- name: Create the GitHub release")
-        self.assertLess(generate, create)
+        for architecture in ("AMD64", "ARM64"):
+            generate = release.index(f"- name: Generate SPDX SBOM from the exact {architecture} image archive")
+            self.assertLess(generate, create)
         create_step = release.split("- name: Create the GitHub release", 1)[1]
-        self.assertIn("sbom-$VERSION_NUMBER.spdx.json", create_step)
-        self.assertIn("sbom-$VERSION_NUMBER.cyclonedx.json", create_step)
+        for architecture in ("amd64", "arm64"):
+            self.assertIn(f"sbom-$VERSION_NUMBER-{architecture}.spdx.json", create_step)
+            self.assertIn(f"sbom-$VERSION_NUMBER-{architecture}.cyclonedx.json", create_step)
         self.assertIn("--verify-tag", create_step)
         self.assertNotIn("gh release upload", release)
+        self.assertNotIn("Generate SBOMs from the published image digest", release)
+
 
     def test_ci_rootless_jobs_export_the_docker_socket(self) -> None:
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -153,28 +189,31 @@ class ReleaseMetadataTests(unittest.TestCase):
                 self.assertIn("rootless: true", setup)
                 self.assertIn("set-host: true", setup)
 
-    def test_candidate_scan_uses_rootless_socket_and_saved_image_sboms(self) -> None:
+    def test_architecture_scans_use_rootless_socket_and_saved_image_sboms(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        candidate = release.split("  build-and-scan-candidate:", 1)[1].split("  prepare-release-tag:\n", 1)[0]
-        setup = candidate.split("- uses: docker/setup-docker-action", 1)[1].split("- name: Log in to Docker Hardened Images", 1)[0]
-        self.assertIn("rootless: true", setup)
-        self.assertIn("set-host: true", setup)
-        self.assertIn('docker save --output "$RUNNER_TEMP/waf-image.tar" "$IMAGE"', candidate)
-        self.assertIn("docker-archive:${{ runner.temp }}/waf-image.tar", candidate)
-        self.assertIn("if-no-files-found: error", candidate)
-        build = candidate.index("- name: Build and export the exact candidate image")
-        spdx = candidate.index("- name: Generate SPDX SBOM from the candidate archive")
-        cyclonedx = candidate.index("- name: Generate CycloneDX SBOM from the candidate archive")
-        upload = candidate.index("- name: Upload candidate SBOM artifacts")
-        credentials = candidate.index("- name: Require Snyk credentials")
-        socket = candidate.index("- name: Export the rootless Docker socket for Snyk")
-        scan = candidate.index("- name: Scan the candidate image with Snyk Container")
-        self.assertLess(build, spdx)
-        self.assertLess(spdx, cyclonedx)
-        self.assertLess(cyclonedx, upload)
-        self.assertLess(upload, credentials)
-        self.assertLess(credentials, socket)
-        self.assertLess(socket, scan)
+        for architecture, next_job in (("amd64", "build-and-scan-arm64"), ("arm64", "prepare-release-tag")):
+            block = release.split(f"  build-and-scan-{architecture}:\n", 1)[1].split(f"  {next_job}:\n", 1)[0]
+            setup = block.split("- uses: docker/setup-docker-action", 1)[1].split("- name: Log in to Docker Hardened Images", 1)[0]
+            self.assertIn("rootless: true", setup)
+            self.assertIn("set-host: true", setup)
+            self.assertIn(f'docker save --output "$RUNNER_TEMP/release-{architecture}-image/image.tar" "$IMAGE"', block)
+            self.assertIn(f"docker-archive:${{{{ runner.temp }}}}/release-{architecture}-image/image.tar", block)
+            self.assertIn("if-no-files-found: error", block)
+            upper = architecture.upper()
+            build = block.index(f"- name: Build and export the exact {upper} release candidate")
+            spdx = block.index(f"- name: Generate SPDX SBOM from the exact {upper} image archive")
+            cyclonedx = block.index(f"- name: Generate CycloneDX SBOM from the exact {upper} image archive")
+            upload = block.index(f"- name: Upload {upper} SBOM artifacts")
+            credentials = block.index("- name: Require Snyk credentials")
+            socket = block.index("- name: Export the rootless Docker socket for Snyk")
+            scan = block.index(f"- name: Scan the exact {upper} image with Snyk Container")
+            self.assertLess(build, spdx)
+            self.assertLess(spdx, cyclonedx)
+            self.assertLess(cyclonedx, upload)
+            self.assertLess(upload, credentials)
+            self.assertLess(credentials, socket)
+            self.assertLess(socket, scan)
+
 
     def test_release_readiness_mirrors_tag_recovery_state(self) -> None:
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

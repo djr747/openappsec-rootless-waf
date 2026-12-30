@@ -75,6 +75,10 @@ jobs:
                 RELEASE_REF="$PINNED"
               fi
             fi
+            if ! git merge-base --is-ancestor "$RELEASE_REF" origin/main; then
+              echo "::error::Resolved release commit is not reachable from origin/main"
+              exit 1
+            fi
             echo "version-changed=true" >> "$GITHUB_OUTPUT"
             echo "release-ref=$RELEASE_REF" >> "$GITHUB_OUTPUT"
             exit 0
@@ -165,19 +169,28 @@ jobs:
           echo "tag-exists=$tag_exists" >> "$GITHUB_OUTPUT"
           echo "already-released=$already_released" >> "$GITHUB_OUTPUT"
 
-  build-and-scan-candidate:
-    name: Build and scan the exact release candidate
+  build-and-scan-amd64:
+    name: Build, scan, and test the exact AMD64 release image
     needs: validate-release
     if: needs.validate-release.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
+    env:
+      IMAGE: openappsec-rootless-waf:release-amd64
+      WAF_PROBE_IMAGE: openappsec-rootless-waf:release-probe-amd64
+      RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-release.outputs.release-ref }}
           persist-credentials: false
+      - name: Prepare AMD64 release artifact directories
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/release-amd64-image" "$RUNNER_TEMP/release-amd64-sboms"
       - name: Connect rootless Docker to the runner's systemd user bus
         run: |
+          set -Eeuo pipefail
           uid=$(id -u)
           bus="/run/user/$uid/bus"
           if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
@@ -190,37 +203,86 @@ jobs:
           version: v29.10.2
           rootless: true
           set-host: true
+      - name: Set up Docker Buildx for the native AMD64 daemon
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          driver: docker
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - name: Log in to Docker Hardened Images
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DOCKER_HUB_RO_USER }}
           password: ${{ secrets.DOCKER_HUB_RO_PAT }}
-      - name: Build and export the exact candidate image
-        env:
-          IMAGE: openappsec-rootless-waf:release-candidate
+      - name: Verify native AMD64 Docker
         run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+      - name: Build and export the exact AMD64 release candidate
+        env:
+          DOCKER_BUILDX: '1'
+          DOCKER_PLATFORMS: linux/amd64
+          DOCKER_PUSH: '0'
+          DOCKER_PROVENANCE: 'false'
+          DOCKER_CACHE_FROM: type=gha,scope=release-waf-amd64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-amd64,ignore-error=true
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_REF"
           bash scripts/image/build.sh waf "$IMAGE"
-          docker save --output "$RUNNER_TEMP/waf-image.tar" "$IMAGE"
-      - name: Generate SPDX SBOM from the candidate archive
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/amd64"
+          docker save --output "$RUNNER_TEMP/release-amd64-image/image.tar" "$IMAGE"
+          docker image inspect --format '{{.Id}}' "$IMAGE" > "$RUNNER_TEMP/release-amd64-image/image.id"
+          test -s "$RUNNER_TEMP/release-amd64-image/image.tar"
+          test -s "$RUNNER_TEMP/release-amd64-image/image.id"
+      - name: Build architecture-matched test probe image
+        run: |
+          set -Eeuo pipefail
+          docker build --platform linux/amd64 --tag "$WAF_PROBE_IMAGE" tests/e2e/probe
+          test "$(docker image inspect --format '{{.Architecture}}/{{.Os}}' "$WAF_PROBE_IMAGE")" = "amd64/linux"
+      - name: Verify real open-appsec enforcement and metrics
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:release-amd64
+        run: bash tests/e2e/run.sh
+      - name: Recheck the exact AMD64 image identity
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$(cat "$RUNNER_TEMP/release-amd64-image/image.id")"
+      - name: Generate SPDX SBOM from the exact AMD64 image archive
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: docker-archive:${{ runner.temp }}/waf-image.tar
+          image: docker-archive:${{ runner.temp }}/release-amd64-image/image.tar
           format: spdx-json
-          output-file: sbom-candidate.spdx.json
-      - name: Generate CycloneDX SBOM from the candidate archive
+          output-file: sbom-amd64.spdx.json
+      - name: Generate CycloneDX SBOM from the exact AMD64 image archive
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: docker-archive:${{ runner.temp }}/waf-image.tar
+          image: docker-archive:${{ runner.temp }}/release-amd64-image/image.tar
           format: cyclonedx-json
-          output-file: sbom-candidate.cyclonedx.json
-      - name: Upload candidate SBOM artifacts
+          output-file: sbom-amd64.cyclonedx.json
+      - name: Stage AMD64 image and SBOM artifacts
+        run: |
+          set -Eeuo pipefail
+          cp "sbom-amd64.spdx.json" "$RUNNER_TEMP/release-amd64-sboms/sbom-amd64.spdx.json"
+          cp "sbom-amd64.cyclonedx.json" "$RUNNER_TEMP/release-amd64-sboms/sbom-amd64.cyclonedx.json"
+          test -s "$RUNNER_TEMP/release-amd64-sboms/sbom-amd64.spdx.json"
+          test -s "$RUNNER_TEMP/release-amd64-sboms/sbom-amd64.cyclonedx.json"
+      - name: Upload the exact AMD64 image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-candidate-sboms
-          path: |
-            sbom-candidate.spdx.json
-            sbom-candidate.cyclonedx.json
+          name: release-amd64-image
+          path: ${{ runner.temp }}/release-amd64-image
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload AMD64 SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-amd64-sboms
+          path: ${{ runner.temp }}/release-amd64-sboms
+          archive: false
           if-no-files-found: error
           retention-days: 90
       - name: Require Snyk credentials
@@ -229,8 +291,9 @@ jobs:
         run: test -n "$SNYK_TOKEN" || { echo 'SNYK_TOKEN repository secret is required for release scanning.' >&2; exit 1; }
       - name: Export the rootless Docker socket for Snyk
         env:
-          IMAGE: openappsec-rootless-waf:release-candidate
+          IMAGE: openappsec-rootless-waf:release-amd64
         run: |
+          set -Eeuo pipefail
           docker_host=$(docker context inspect setup-docker-action --format '{{.Endpoints.docker.Host}}')
           test -n "$docker_host"
           printf 'DOCKER_HOST=%s\n' "$docker_host" >> "$GITHUB_ENV"
@@ -239,16 +302,16 @@ jobs:
         uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master as of 2026-12-27
         with:
           snyk-version: v1.1310.0
-      - name: Scan the candidate image with Snyk Container
+      - name: Scan the exact AMD64 image with Snyk Container
         id: container_scan
         continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-          IMAGE: openappsec-rootless-waf:release-candidate
+          IMAGE: openappsec-rootless-waf:release-amd64
         run: |
           set +e
           # Snyk exit 1 means findings; execution errors are rejected below.
-          snyk test --org=djr747 --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --file=docker/waf/Dockerfile --severity-threshold=low --json-file-output=snyk-release-candidate.json --sarif-file-output=snyk-release-candidate.sarif --docker "$IMAGE"
+          snyk test --org=djr747 --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --file=docker/waf/Dockerfile --severity-threshold=low --json-file-output=snyk-release-amd64.json --sarif-file-output=snyk-release-amd64.sarif --docker "$IMAGE"
           status=$?
           echo "exit-code=$status" >> "$GITHUB_OUTPUT"
           exit 0
@@ -257,6 +320,7 @@ jobs:
         env:
           SCAN_EXIT_CODE: ${{ steps.container_scan.outputs.exit-code }}
         run: |
+          set -Eeuo pipefail
           case "$SCAN_EXIT_CODE" in
             0|1) ;;
             *)
@@ -264,24 +328,213 @@ jobs:
               exit 1
               ;;
           esac
-      - name: Upload candidate Snyk reports before the gate
+      - name: Upload AMD64 Snyk reports before the gate
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-candidate-snyk-reports
+          name: release-amd64-snyk-reports
           path: |
-            snyk-release-candidate.json
-            snyk-release-candidate.sarif
-          if-no-files-found: warn
+            snyk-release-amd64.json
+            snyk-release-amd64.sarif
+          if-no-files-found: error
           retention-days: 90
-      - name: Enforce the candidate CVE gate
+      - name: Enforce the AMD64 image CVE gate
         if: always()
-        run: python3 scripts/snyk_container_gate.py snyk-release-candidate.json
+        run: python3 scripts/snyk_container_gate.py snyk-release-amd64.json
+
+
+  build-and-scan-arm64:
+    name: Build, scan, and test the exact ARM64 release image
+    needs: [validate-release, publish-openappsec-arm64]
+    if: needs.validate-release.result == 'success' && needs.publish-openappsec-arm64.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 180
+    env:
+      IMAGE: openappsec-rootless-waf:release-arm64
+      WAF_PROBE_IMAGE: openappsec-rootless-waf:release-probe-arm64
+      RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-release.outputs.release-ref }}
+          persist-credentials: false
+      - name: Prepare ARM64 release artifact directories
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/release-arm64-image" "$RUNNER_TEMP/release-arm64-sboms"
+      - name: Connect rootless Docker to the runner's systemd user bus
+        run: |
+          set -Eeuo pipefail
+          uid=$(id -u)
+          bus="/run/user/$uid/bus"
+          if [[ ! -S "$bus" ]]; then sudo -n systemctl start "user@$uid.service"; fi
+          test -S "$bus"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+          systemctl --user show --property=ControlGroup --value
+          printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: v29.10.2
+          rootless: true
+          set-host: true
+      - name: Set up Docker Buildx for the native ARM64 daemon
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          driver: docker
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Verify native ARM64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "aarch64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
+      - name: Download the release ARM64 OpenAppSec binary payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-openappsec-arm64-binaries
+          path: ${{ runner.temp }}
+      - name: Extract the release ARM64 OpenAppSec binary payload
+        run: |
+          set -Eeuo pipefail
+          payload="$RUNNER_TEMP/release-openappsec-arm64-binaries"
+          archive="$RUNNER_TEMP/release-openappsec-arm64-binaries.tar"
+          test -s "$archive"
+          mkdir -p "$payload"
+          tar -C "$payload" -xf "$archive"
+          test -x "$payload/output/nano-service-installers/bin/yq"
+      - name: Build and export the exact ARM64 release candidate
+        env:
+          DOCKER_BUILDX: '1'
+          DOCKER_PLATFORMS: linux/arm64
+          DOCKER_PUSH: '0'
+          DOCKER_PROVENANCE: 'false'
+          DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-arm64 type=gha,scope=release-waf-arm64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-arm64,ignore-error=true
+          OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_REF"
+          bash scripts/image/build.sh waf "$IMAGE"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/arm64"
+          docker save --output "$RUNNER_TEMP/release-arm64-image/image.tar" "$IMAGE"
+          docker image inspect --format '{{.Id}}' "$IMAGE" > "$RUNNER_TEMP/release-arm64-image/image.id"
+          test -s "$RUNNER_TEMP/release-arm64-image/image.tar"
+          test -s "$RUNNER_TEMP/release-arm64-image/image.id"
+      - name: Build architecture-matched test probe image
+        run: |
+          set -Eeuo pipefail
+          docker build --platform linux/arm64 --tag "$WAF_PROBE_IMAGE" tests/e2e/probe
+          test "$(docker image inspect --format '{{.Architecture}}/{{.Os}}' "$WAF_PROBE_IMAGE")" = "arm64/linux"
+      - name: Verify real open-appsec enforcement and metrics
+        env:
+          WAF_TEST_IMAGE: openappsec-rootless-waf:release-arm64
+        run: bash tests/e2e/run.sh
+      - name: Recheck the exact ARM64 image identity
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$(cat "$RUNNER_TEMP/release-arm64-image/image.id")"
+      - name: Generate SPDX SBOM from the exact ARM64 image archive
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: docker-archive:${{ runner.temp }}/release-arm64-image/image.tar
+          format: spdx-json
+          output-file: sbom-arm64.spdx.json
+      - name: Generate CycloneDX SBOM from the exact ARM64 image archive
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: docker-archive:${{ runner.temp }}/release-arm64-image/image.tar
+          format: cyclonedx-json
+          output-file: sbom-arm64.cyclonedx.json
+      - name: Stage ARM64 image and SBOM artifacts
+        run: |
+          set -Eeuo pipefail
+          cp "sbom-arm64.spdx.json" "$RUNNER_TEMP/release-arm64-sboms/sbom-arm64.spdx.json"
+          cp "sbom-arm64.cyclonedx.json" "$RUNNER_TEMP/release-arm64-sboms/sbom-arm64.cyclonedx.json"
+          test -s "$RUNNER_TEMP/release-arm64-sboms/sbom-arm64.spdx.json"
+          test -s "$RUNNER_TEMP/release-arm64-sboms/sbom-arm64.cyclonedx.json"
+      - name: Upload the exact ARM64 image artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-arm64-image
+          path: ${{ runner.temp }}/release-arm64-image
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload ARM64 SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-arm64-sboms
+          path: ${{ runner.temp }}/release-arm64-sboms
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+      - name: Require Snyk credentials
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: test -n "$SNYK_TOKEN" || { echo 'SNYK_TOKEN repository secret is required for release scanning.' >&2; exit 1; }
+      - name: Export the rootless Docker socket for Snyk
+        env:
+          IMAGE: openappsec-rootless-waf:release-arm64
+        run: |
+          set -Eeuo pipefail
+          docker_host=$(docker context inspect setup-docker-action --format '{{.Endpoints.docker.Host}}')
+          test -n "$docker_host"
+          printf 'DOCKER_HOST=%s\n' "$docker_host" >> "$GITHUB_ENV"
+          DOCKER_HOST="$docker_host" docker image inspect "$IMAGE" >/dev/null
+      - name: Set up Snyk CLI
+        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master as of 2026-12-27
+        with:
+          snyk-version: v1.1310.0
+      - name: Scan the exact ARM64 image with Snyk Container
+        id: container_scan
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          IMAGE: openappsec-rootless-waf:release-arm64
+        run: |
+          set +e
+          # Snyk exit 1 means findings; execution errors are rejected below.
+          snyk test --org=djr747 --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --file=docker/waf/Dockerfile --severity-threshold=low --json-file-output=snyk-release-arm64.json --sarif-file-output=snyk-release-arm64.sarif --docker "$IMAGE"
+          status=$?
+          echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Validate Snyk scan execution
+        if: always()
+        env:
+          SCAN_EXIT_CODE: ${{ steps.container_scan.outputs.exit-code }}
+        run: |
+          set -Eeuo pipefail
+          case "$SCAN_EXIT_CODE" in
+            0|1) ;;
+            *)
+              echo "::error::Snyk scan did not complete successfully (exit $SCAN_EXIT_CODE); expected 0 (clean) or 1 (findings)."
+              exit 1
+              ;;
+          esac
+      - name: Upload ARM64 Snyk reports before the gate
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-arm64-snyk-reports
+          path: |
+            snyk-release-arm64.json
+            snyk-release-arm64.sarif
+          if-no-files-found: error
+          retention-days: 90
+      - name: Enforce the ARM64 image CVE gate
+        if: always()
+        run: python3 scripts/snyk_container_gate.py snyk-release-arm64.json
 
   prepare-release-tag:
     name: Prepare and verify the release tag
-    needs: [validate-release, build-and-scan-candidate]
-    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    needs: [validate-release, build-and-scan-amd64, build-and-scan-arm64]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-amd64.result == 'success' && needs.build-and-scan-arm64.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -316,11 +569,11 @@ jobs:
           fi
 
   publish-amd64:
-    name: Publish the AMD64 release image
-    needs: [validate-release, build-and-scan-candidate, prepare-release-tag]
-    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    name: Publish the scanned AMD64 release image
+    needs: [validate-release, build-and-scan-amd64, prepare-release-tag]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-amd64.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -328,49 +581,46 @@ jobs:
       REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
       VERSION_NUMBER: ${{ needs.validate-release.outputs.version-number }}
       RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
+      IMAGE: openappsec-rootless-waf:release-amd64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-release.outputs.release-ref }}
           persist-credentials: false
-      - name: Verify native AMD64 Docker
+      - name: Download the exact AMD64 image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-amd64-image
+          path: ${{ runner.temp }}/release-amd64-image
+      - name: Load and verify the scanned AMD64 image
         run: |
           set -Eeuo pipefail
-          test "$(uname -m)" = "x86_64"
-          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+          artifact="$RUNNER_TEMP/release-amd64-image"
+          test -s "$artifact/image.tar"
+          test -s "$artifact/image.id"
+          EXPECTED_IMAGE_ID="$(tr -d '\r\n' < "$artifact/image.id")"
+          test -n "$EXPECTED_IMAGE_ID"
+          docker load -i "$artifact/image.tar"
+          ACTUAL_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+          test "$ACTUAL_IMAGE_ID" = "$EXPECTED_IMAGE_ID"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/amd64"
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Log in to Docker Hardened Images
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: dhi.io
-          username: ${{ secrets.DOCKER_HUB_RO_USER }}
-          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - name: Expose GitHub Actions runtime for Buildx cache
-        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
-      - name: Build and push the AMD64 release image
-        env:
-          DOCKER_BUILDX: '1'
-          DOCKER_PUSH: '1'
-          DOCKER_PLATFORMS: linux/amd64
-          DOCKER_PROVENANCE: 'true'
-          DOCKER_CACHE_FROM: type=gha,scope=release-waf-amd64
-          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-amd64,ignore-error=true
+      - name: Push the exact scanned AMD64 image
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_REF"
-          bash scripts/image/build.sh waf "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER"
+          docker tag "$IMAGE" "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER"
+          docker push "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER"
 
   publish-openappsec-arm64:
     name: Build and cache ARM64 OpenAppSec binaries for release
-    needs: [validate-release, build-and-scan-candidate]
-    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    needs: validate-release
+    if: needs.validate-release.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 120
     steps:
@@ -416,11 +666,11 @@ jobs:
           retention-days: 7
 
   publish-arm64:
-    name: Publish the ARM64 release image
-    needs: [validate-release, build-and-scan-candidate, prepare-release-tag, publish-openappsec-arm64]
-    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.validate-release.outputs.already-released != 'true' && needs.publish-openappsec-arm64.result == 'success'
+    name: Publish the scanned ARM64 release image
+    needs: [validate-release, build-and-scan-arm64, prepare-release-tag]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-arm64.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 150
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -428,64 +678,46 @@ jobs:
       REGISTRY_IMAGE: ghcr.io/${{ github.repository }}
       VERSION_NUMBER: ${{ needs.validate-release.outputs.version-number }}
       RELEASE_REF: ${{ needs.validate-release.outputs.release-ref }}
+      IMAGE: openappsec-rootless-waf:release-arm64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-release.outputs.release-ref }}
           persist-credentials: false
-      - name: Download the release ARM64 OpenAppSec binary payload
+      - name: Download the exact ARM64 image artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-openappsec-arm64-binaries
-          path: ${{ runner.temp }}
-      - name: Extract the release ARM64 OpenAppSec binary payload
+          name: release-arm64-image
+          path: ${{ runner.temp }}/release-arm64-image
+      - name: Load and verify the scanned ARM64 image
         run: |
           set -Eeuo pipefail
-          payload="$RUNNER_TEMP/release-openappsec-arm64-binaries"
-          archive="$RUNNER_TEMP/release-openappsec-arm64-binaries.tar"
-          test -s "$archive"
-          mkdir -p "$payload"
-          tar -C "$payload" -xf "$archive"
-          test -x "$payload/output/nano-service-installers/bin/yq"
-      - name: Verify native ARM64 Docker
-        run: |
-          set -Eeuo pipefail
-          test "$(uname -m)" = "aarch64"
-          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/arm64"
+          artifact="$RUNNER_TEMP/release-arm64-image"
+          test -s "$artifact/image.tar"
+          test -s "$artifact/image.id"
+          EXPECTED_IMAGE_ID="$(tr -d '\r\n' < "$artifact/image.id")"
+          test -n "$EXPECTED_IMAGE_ID"
+          docker load -i "$artifact/image.tar"
+          ACTUAL_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+          test "$ACTUAL_IMAGE_ID" = "$EXPECTED_IMAGE_ID"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = "linux/arm64"
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Log in to Docker Hardened Images
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: dhi.io
-          username: ${{ secrets.DOCKER_HUB_RO_USER }}
-          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - name: Expose GitHub Actions runtime for Buildx cache
-        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
-      - name: Build and push the ARM64 release image
-        env:
-          DOCKER_BUILDX: '1'
-          DOCKER_PUSH: '1'
-          DOCKER_PLATFORMS: linux/arm64
-          DOCKER_PROVENANCE: 'true'
-          OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries
-          DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-arm64 type=gha,scope=release-waf-arm64
-          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-arm64,ignore-error=true
+      - name: Push the exact scanned ARM64 image
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_REF"
-          bash scripts/image/build.sh waf "$REGISTRY_IMAGE:arm64-$VERSION_NUMBER"
+          docker tag "$IMAGE" "$REGISTRY_IMAGE:arm64-$VERSION_NUMBER"
+          docker push "$REGISTRY_IMAGE:arm64-$VERSION_NUMBER"
 
   publish-and-release:
-    name: Merge release manifests and publish the GitHub release
-    needs: [validate-release, build-and-scan-candidate, prepare-release-tag, publish-amd64, publish-arm64]
-    if: needs.validate-release.result == 'success' && needs.build-and-scan-candidate.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.publish-amd64.result == 'success' && needs.publish-arm64.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    name: Merge scanned release images and publish the GitHub release
+    needs: [validate-release, build-and-scan-amd64, build-and-scan-arm64, prepare-release-tag, publish-amd64, publish-arm64]
+    if: needs.validate-release.result == 'success' && needs.build-and-scan-amd64.result == 'success' && needs.build-and-scan-arm64.result == 'success' && needs.prepare-release-tag.result == 'success' && needs.publish-amd64.result == 'success' && needs.publish-arm64.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
@@ -509,33 +741,32 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download AMD64 SBOM artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-amd64-sboms
+          path: ${{ runner.temp }}/release-amd64-sboms
+      - name: Download ARM64 SBOM artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-arm64-sboms
+          path: ${{ runner.temp }}/release-arm64-sboms
+      - name: Stage per-architecture SBOM release assets
+        run: |
+          set -Eeuo pipefail
+          for architecture in amd64 arm64; do
+            for format in spdx cyclonedx; do
+              sbom_source="$RUNNER_TEMP/release-$architecture-sboms/sbom-$architecture.$format.json"
+              test -s "$sbom_source"
+              python3 -m json.tool "$sbom_source" >/dev/null
+              cp "$sbom_source" "sbom-$VERSION_NUMBER-$architecture.$format.json"
+            done
+          done
       - name: Merge per-architecture images into release tags
         id: manifest
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_REF"
-          for architecture in amd64 arm64; do
-            docker buildx imagetools inspect --format '{{json .Manifest}}' \
-              "$REGISTRY_IMAGE:$architecture-$VERSION_NUMBER" \
-              > "$RUNNER_TEMP/source-$architecture.json"
-          done
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          for architecture in ("amd64", "arm64"):
-              path = Path(os.environ["RUNNER_TEMP"]) / f"source-{architecture}.json"
-              manifest = json.loads(path.read_text(encoding="utf-8"))
-              platforms = {
-                  (entry.get("platform", {}).get("os"), entry.get("platform", {}).get("architecture"))
-                  for entry in manifest.get("manifests", [])
-                  if entry.get("platform", {}).get("os") == "linux"
-              }
-              expected = {("linux", architecture)}
-              if platforms != expected:
-                  raise SystemExit(f"Expected only linux/{architecture}; got {sorted(platforms)}")
-          PY
           tags=(--tag "$REGISTRY_IMAGE:$VERSION_NUMBER")
           if [[ "$VERSION_NUMBER" != *-* ]]; then
             major="${VERSION_NUMBER%%.*}"
@@ -566,7 +797,6 @@ jobs:
       - name: Verify merged multi-architecture manifest
         env:
           IMAGE: ${{ env.REGISTRY_IMAGE }}:$VERSION_NUMBER
-          EXPECTED_DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           set -Eeuo pipefail
           docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE" > "$RUNNER_TEMP/release-manifest.json"
@@ -574,7 +804,6 @@ jobs:
           import json
           import os
           from pathlib import Path
-          import re
 
           manifest = json.loads(Path(os.environ["RUNNER_TEMP"], "release-manifest.json").read_text(encoding="utf-8"))
           platforms = set()
@@ -585,15 +814,11 @@ jobs:
           expected = {("linux", "amd64"), ("linux", "arm64")}
           if platforms != expected:
               raise SystemExit(f"Expected linux/amd64 and linux/arm64; got {sorted(platforms)}")
-          digest = manifest.get("digest", "")
-          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-              raise SystemExit("Published manifest did not include a valid digest")
-          if digest != os.environ["EXPECTED_DIGEST"]:
-              raise SystemExit("Published manifest digest does not match imagetools metadata")
           print("Verified manifest platforms: linux/amd64, linux/arm64")
           PY
       - name: Render changelog-driven release notes
         run: |
+          set -Eeuo pipefail
           python3 scripts/release.py notes --version-file VERSION --changelog CHANGELOG.md --output RELEASE_NOTES.md
           {
             printf '\n## Deployment\n\n'
@@ -602,42 +827,8 @@ jobs:
             printf '```\n\n'
             printf 'Architectures: linux/amd64, linux/arm64.\n'
             printf 'Image digest: %s@%s\n' "$REGISTRY_IMAGE" "${{ steps.manifest.outputs.digest }}"
-            printf 'SPDX and CycloneDX SBOMs are attached to this release.\n'
+            printf 'Per-architecture SPDX and CycloneDX SBOMs are attached to this release.\n'
           } >> RELEASE_NOTES.md
-      - name: Generate SBOMs from the published image digest
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
-        with:
-          image: ${{ env.REGISTRY_IMAGE }}@${{ steps.manifest.outputs.digest }}
-          format: spdx-json
-          output-file: sbom-${{ needs.validate-release.outputs.version-number }}.spdx.json
-      - name: Generate CycloneDX SBOM from the published image digest
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
-        with:
-          image: ${{ env.REGISTRY_IMAGE }}@${{ steps.manifest.outputs.digest }}
-          format: cyclonedx-json
-          output-file: sbom-${{ needs.validate-release.outputs.version-number }}.cyclonedx.json
-      - name: Set up Snyk CLI
-        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce
-        with:
-          snyk-version: v1.1310.0
-      - name: Scan the published image with Snyk Container
-        id: published_scan
-        continue-on-error: true
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: |
-          set +e
-          snyk container test "${REGISTRY_IMAGE}@${{ steps.manifest.outputs.digest }}" \
-            --json-file-output=snyk-published.json \
-            --org="${{ secrets.SNYK_ORG }}"
-          scan_exit=$?
-          set -e
-          if [ "$scan_exit" -ne 0 ]; then
-            echo "::warning::Snyk scan exited with code $scan_exit; gate will evaluate the report"
-          fi
-      - name: Enforce the published image CVE gate
-        if: always()
-        run: python3 scripts/snyk_container_gate.py snyk-published.json
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -653,5 +844,7 @@ jobs:
             release_args+=(--prerelease)
           fi
           gh release create "$TAG" "${release_args[@]}" \
-            "sbom-$VERSION_NUMBER.spdx.json" \
-            "sbom-$VERSION_NUMBER.cyclonedx.json"
+            "sbom-$VERSION_NUMBER-amd64.spdx.json" \
+            "sbom-$VERSION_NUMBER-amd64.cyclonedx.json" \
+            "sbom-$VERSION_NUMBER-arm64.spdx.json" \
+            "sbom-$VERSION_NUMBER-arm64.cyclonedx.json"

@@ -199,8 +199,7 @@ run_case() {
         bash "$fixture/assert-metrics.sh" "$waf" "$network" fog "$variant"
         waf_status "$waf" ipc
     else
-        test -n "$(docker exec "$waf" /bin/busybox find /dev/shm -maxdepth 1 -type f -name '__cp_nano_rx_shared_memory_*__' -print -quit)" &&
-            test -n "$(docker exec "$waf" /bin/busybox find /dev/shm -maxdepth 1 -type f -name '__cp_nano_tx_shared_memory_*__' -print -quit)"
+        waf_ipc_shared_memory "$waf"
     fi
     docker rm -f "$waf" >/dev/null
     waf=''

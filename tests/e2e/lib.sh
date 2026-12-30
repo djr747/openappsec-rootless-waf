@@ -25,7 +25,42 @@ waf_handler_logs() {
     if [[ ${WAF_TEST_KIND:-reference} == custom ]]; then
         waf_status "$1" handler-log
     else
-        docker exec "$1" /bin/busybox find /var/log/nano_agent -maxdepth 1 -type f \
-            -name 'cp-nano-http-transaction-handler.log*' -exec /bin/busybox cat {} +
+        docker cp "$1:/var/log/nano_agent/." - | python3 -c '
+import sys
+import tarfile
+
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+    for member in archive:
+        if not member.isfile() or not member.name.rsplit("/", 1)[-1].startswith("cp-nano-http-transaction-handler.log"):
+            continue
+        stream = archive.extractfile(member)
+        if stream is None:
+            continue
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            sys.stdout.buffer.write(chunk)
+'
     fi
+}
+
+waf_ipc_shared_memory() {
+    docker cp "$1:/dev/shm/." - | python3 -c '
+import sys
+import tarfile
+
+prefixes = ("__cp_nano_rx_shared_memory_", "__cp_nano_tx_shared_memory_")
+names = set()
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+    for member in archive:
+        if member.isfile():
+            names.add(member.name.rsplit("/", 1)[-1])
+missing = [
+    prefix for prefix in prefixes
+    if not any(name.startswith(prefix) and name.endswith("__") for name in names)
+]
+if missing:
+    raise SystemExit("Missing IPC shared-memory files: " + ", ".join(missing))
+'
 }

@@ -64,19 +64,26 @@ def has_fix(finding: dict[str, Any]) -> bool:
 
 def evaluate(report: Any) -> tuple[Counter[str], list[dict[str, Any]], list[dict[str, Any]]]:
     findings = load_findings(report)
-    unique: dict[str, dict[str, Any]] = {}
-    for index, finding in enumerate(findings):
-        identity = str(finding.get("id") or f"unnamed-{index}")
-        unique.setdefault(identity, finding)
     counts: Counter[str] = Counter()
     blocking: list[dict[str, Any]] = []
     unfixable: list[dict[str, Any]] = []
-    for finding in unique.values():
+    seen_counts: set[tuple[str, str]] = set()
+    seen_dispositions: set[tuple[str, str]] = set()
+    for index, finding in enumerate(findings):
+        identity = str(finding.get("id") or f"unnamed-{index}")
         severity = str(finding.get("severity") or "unknown").lower()
-        if severity in SEVERITIES:
+        count_key = (identity, severity)
+        if severity in SEVERITIES and count_key not in seen_counts:
             counts[severity] += 1
-        if severity in BLOCKING:
-            (unfixable if not has_fix(finding) else blocking).append(finding)
+            seen_counts.add(count_key)
+        if severity not in BLOCKING:
+            continue
+        disposition = "unfixable" if not has_fix(finding) else "blocking"
+        disposition_key = (identity, disposition)
+        if disposition_key in seen_dispositions:
+            continue
+        seen_dispositions.add(disposition_key)
+        (unfixable if disposition == "unfixable" else blocking).append(finding)
     return counts, blocking, unfixable
 
 

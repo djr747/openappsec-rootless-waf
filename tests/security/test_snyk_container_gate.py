@@ -55,6 +55,16 @@ class SnykContainerGateTests(unittest.TestCase):
         counts, _, _ = GATE.evaluate({"vulnerabilities": [finding, finding]})
         self.assertEqual(counts["medium"], 1)
 
+    def test_fixable_duplicate_blocks_regardless_of_report_order(self) -> None:
+        unfixable = {"id": "SNYK-DUP", "severity": "high", "packageName": "libx", "version": "1.0"}
+        fixable = {"id": "SNYK-DUP", "severity": "high", "packageName": "libx", "version": "1.0", "fixInfo": {"version": "2.0"}}
+        for findings in ([unfixable, fixable], [fixable, unfixable]):
+            with self.subTest(order=[item["fixInfo"] if "fixInfo" in item else "none" for item in findings]):
+                counts, blocking, unfixable_findings = GATE.evaluate({"vulnerabilities": findings})
+                self.assertEqual(counts["high"], 1)
+                self.assertEqual(blocking, [fixable])
+                self.assertEqual(unfixable_findings, [unfixable])
+
     def test_invalid_finding_shape_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "non-object finding"):
             GATE.evaluate({"vulnerabilities": ["not-a-finding"]})
