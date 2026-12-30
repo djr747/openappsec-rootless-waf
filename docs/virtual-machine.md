@@ -104,7 +104,7 @@ cd /opt/waf
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" bash /opt/waf/scripts/image/build.sh waf openappsec-rootless-waf:deployment
 ```
 
-Ordinary local builds use `docker build --pull`. For the multi-architecture release path, set and pass all required Buildx inputs explicitly; registry authentication and push authorization are required. Replace the image tag with the reviewed release tag:
+Ordinary local builds use `docker build --pull`. For the linux/amd64 release path, set and pass all required Buildx inputs explicitly; registry authentication and push authorization are required. Replace the image tag with the reviewed release tag:
 
 ```bash
 export DOCKER_BUILDX=1

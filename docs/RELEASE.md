@@ -59,7 +59,7 @@ version.
 3. `publish-and-release` creates or verifies the release tag before any image
    push. An existing tag must fetch and resolve to `RELEASE_REF`; a mismatch
    stops the job before the registry push. It then builds and pushes the
-   multi-architecture image only after that gate passes. Stable releases publish `X.Y.Z`, `X.Y`, `X`, and
+   `linux/amd64` image only after that gate passes. Stable releases publish `X.Y.Z`, `X.Y`, `X`, and
    `latest`; prereleases do not update `latest`. Buildx provenance is enabled
    for the published image. The workflow generates both SBOMs from the
    published digest before creating the GitHub release, passes them as release

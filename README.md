@@ -74,7 +74,7 @@ The diagram describes the repository's target wiring. The examples are sanitized
 
 ## Release automation
 
-`VERSION` is the release version source, `CHANGELOG.md` contains the release notes, and `docs/RELEASE.md` documents the release procedure. `scripts/release.py` validates those inputs, while `.github/workflows/release.yml` builds and scans an exact candidate before publishing multi-architecture images and creating the GitHub release. CI and security workflows do not publish the production image. A release scan does not replace the CI exact-image E2E and NGINX checks; see the release guide before triggering a release.
+`VERSION` is the release version source, `CHANGELOG.md` contains the release notes, and `docs/RELEASE.md` documents the release procedure. `scripts/release.py` validates those inputs, while `.github/workflows/release.yml` builds and scans an exact candidate before publishing `linux/amd64` images and creating the GitHub release. CI and security workflows do not publish the production image. A release scan does not replace the CI exact-image E2E and NGINX checks; see the release guide before triggering a release.
 
 ## License
 
