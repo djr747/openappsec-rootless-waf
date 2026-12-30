@@ -64,6 +64,28 @@ class MultiArchitectureImageTests(unittest.TestCase):
         self.assertIn("test -x /usr/bin/redis-cli", stage)
         self.assertNotRegex(stage, r"(?<![A-Za-z0-9_-])redis(?![A-Za-z0-9_-])")
 
+    def test_e2e_probe_base_is_digest_pinned(self):
+        probe = (ROOT / "tests/e2e/probe/Dockerfile").read_text(encoding="utf-8")
+        self.assertRegex(probe, r"(?m)^FROM alpine:3\.24@sha256:[0-9a-f]{64}$")
+
+    def test_arm64_source_early_exit_precedes_package_install(self):
+        dockerfile = (ROOT / "docker/waf/Dockerfile").read_text(encoding="utf-8")
+        stage = dockerfile.split("AS openappsec-arm64-source", 1)[1].split("\nFROM ", 1)[0]
+        self.assertLess(
+            stage.index('if [ "${TARGETARCH:-}" != "arm64" ]; then exit 0; fi;'),
+            stage.index("apk add"),
+        )
+
+    def test_arm64_package_output_is_guarded_before_copy(self):
+        dockerfile = (ROOT / "docker/waf/Dockerfile").read_text(encoding="utf-8")
+        stage = dockerfile.split("AS openappsec-arm64-source", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("ls /build_out/install*.sh", stage)
+        self.assertIn("OpenAppSec package step did not produce install scripts", stage)
+        self.assertLess(
+            stage.index("ls /build_out/install*.sh"),
+            stage.index("cp /build_out/install*.sh"),
+        )
+
     def test_build_script_forwards_all_architecture_inputs(self):
         script = (ROOT / "scripts/image/build.sh").read_text(encoding="utf-8")
         for name in (

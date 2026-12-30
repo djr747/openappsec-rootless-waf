@@ -38,6 +38,10 @@ RUN set -eu; \
     cmake -DCMAKE_INSTALL_PREFIX=/build_out -DCMAKE_POLICY_VERSION_MINIMUM=3.5 .; \
     make -j2 install; \
     make package; \
+    if ! ls /build_out/install*.sh >/dev/null 2>&1; then \
+        printf 'OpenAppSec package step did not produce install scripts\n' >&2; \
+        exit 1; \
+    fi; \
     cp /build_out/install*.sh /output/nano-service-installers/; \
     cp /usr/bin/yq /output/nano-service-installers/bin/yq; \
     chmod +x /output/nano-service-installers/*.sh /output/nano-service-installers/bin/yq; \

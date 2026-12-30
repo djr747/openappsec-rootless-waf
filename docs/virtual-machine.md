@@ -12,7 +12,7 @@ The reference guest is Debian 13 (Trixie) using Debian's official generic-cloud 
 
 The host and guest are separate security boundaries. The VM build script does not install host packages, create or alter a libvirt network, edit a host firewall, or configure a VLAN. The operator must provide an existing isolated KVM/libvirt network and the approved ingress and administration source CIDRs.
 
-Image inputs are in [`config/image-build.env`](../config/image-build.env), outside the Dockerfiles. `scripts/image/build.sh` is the single build entry point. Ordinary local builds use `docker build --pull`; the opt-in Buildx release path uses `docker buildx build --pull`. The DHI and Go references are mutable versioned tags so routine builds resolve published base-image fixes; the open-appsec source remains digest-addressed because it supplies the engine binaries and attachment inputs.
+Image inputs are in [`config/image-build.env`](../config/image-build.env), outside the Dockerfiles. `scripts/image/build.sh` is the single build entry point. Ordinary local builds use `docker build --pull`; the opt-in Buildx release path uses `docker buildx build --pull`. BuildKit is required for the Dockerfile's `FROM --platform` syntax; use the Buildx path for multi-platform builds. The DHI and Go references are mutable versioned tags so routine builds resolve published base-image fixes; the open-appsec source remains digest-addressed because it supplies the engine binaries and attachment inputs.
 
 ## Runbook phase 1 — Build the Debian guest
 
@@ -113,7 +113,9 @@ context and with separate `type=gha` cache scopes. The Actions handoff uses a ta
 artifact with `archive: false` to preserve executable permissions. For an optional
 local ARM64 payload export, use `scripts/image/build-openappsec.sh` with rootless
 Buildx and the same registry authentication, then set `OPENAPPSEC_ARM64_BINARIES_DIR`
-to the exported directory when calling `scripts/image/build.sh`. Do not replace the
+to the exported directory when calling `scripts/image/build.sh`. The ARM64 source
+fallback requires GitHub network access to clone the pinned repository; a prebuilt
+payload artifact avoids that source clone. Do not replace the
 hosted path with one local multi-platform push: it would require emulation and would
 not validate the native ARM64 build.
 

@@ -72,6 +72,7 @@ class DeploymentDocumentationTests(unittest.TestCase):
         self.assertIn('WAF_ALLOWED_PROJECT_ROOT="/opt/waf"', block)
         self.assertIn('WAF_ALLOWED_STATE_ROOT="/home/waf-runtime/.local/share/waf/state"', block)
         self.assertIn('WAF_ALLOWED_SECRET_ROOT="/home/waf-runtime/.config/waf/secrets"', block)
+        self.assertIn("WAF_SUBUID_START", block)
         self.assertNotIn("WAF_ALLOWED_ROOTS=", block)
         self.assertNotIn(". ./.env", block)
         self.assertNotIn("set -a", block)
@@ -106,6 +107,12 @@ class DeploymentDocumentationTests(unittest.TestCase):
         ):
             self.assertIn(value, buildx)
         self.assertNotIn("DOCKER_PLATFORMS=linux/amd64,linux/arm64", buildx)
+        self.assertIn("BuildKit", guide)
+
+    def test_runbook_documents_arm64_source_network_requirement(self):
+        guide = (ROOT / "docs/virtual-machine.md").read_text()
+        self.assertIn("GitHub network access", guide)
+        self.assertRegex(guide, r"prebuilt\s+payload artifact")
 
     def test_runbook_pins_source_checkout(self):
         guide = (ROOT / "docs/virtual-machine.md").read_text()

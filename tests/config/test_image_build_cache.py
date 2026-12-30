@@ -100,6 +100,19 @@ class ImageBuildCacheTests(unittest.TestCase):
                 commands[-1],
             )
 
+    def test_default_build_forwards_docker_tags_without_buildx(self):
+        result, commands = self.run_build(
+            DOCKER_BUILDX="0",
+            DOCKER_TAGS="example.invalid/waf:one example.invalid/waf:two",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = commands[-1]
+        self.assertEqual(command[:2], ["build", "--pull"])
+        self.assertEqual(
+            [command[index + 1] for index, value in enumerate(command) if value == "--tag"],
+            ["example.invalid/waf:one", "example.invalid/waf:two"],
+        )
+
     def test_cache_and_archive_options_require_buildx(self):
         for option in (
             {"DOCKER_CACHE_FROM": "type=gha,scope=waf-amd64"},

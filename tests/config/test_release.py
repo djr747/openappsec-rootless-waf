@@ -86,6 +86,22 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("invalid calendar date", result.stderr)
 
+    def test_release_script_accepts_prerelease_changelog_date(self) -> None:
+        script = ROOT / "scripts/release.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "VERSION").write_text("1.2.3-rc.1\n")
+            (root / "CHANGELOG.md").write_text(
+                "# Changelog\n\n## [v1.2.3-rc.1] - 2024-01-01\n\n### Fixed\n- prerelease fixture\n"
+            )
+            result = subprocess.run(
+                [sys.executable, str(script), "validate", "--version-file", str(root / "VERSION"), "--changelog", str(root / "CHANGELOG.md")],
+                cwd=root,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_workflows_use_release_readiness_and_changelog_driven_release(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("release-readiness:", ci)
