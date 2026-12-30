@@ -111,7 +111,9 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
         self.assertIn("containerimage.descriptor", job)
         self.assertIn("imagetools inspect --format '{{json .Manifest}}'", job)
         self.assertIn('expected = {("linux", "amd64"), ("linux", "arm64")}', job)
-        self.assertIn("--tag \"$REGISTRY_IMAGE:$VERSION_NUMBER\"", job)
+        self.assertIn('tags+=(--tag "$REGISTRY_IMAGE:$alias")', job)
+        self.assertIn("scripts/release_aliases.py", job)
+        self.assertNotIn('if [[ "$VERSION_NUMBER" != *-* ]]; then', job)
 
     def test_release_creates_the_tag_once_before_image_pushes(self):
         self.assertEqual(self.release.count('git push origin "refs/tags/$TAG"'), 1)

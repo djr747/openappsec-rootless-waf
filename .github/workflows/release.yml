@@ -767,15 +767,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_REF"
-          tags=(--tag "$REGISTRY_IMAGE:$VERSION_NUMBER")
-          if [[ "$VERSION_NUMBER" != *-* ]]; then
-            major="${VERSION_NUMBER%%.*}"
-            remainder="${VERSION_NUMBER#*.}"
-            minor="${remainder%%.*}"
-            tags+=(--tag "$REGISTRY_IMAGE:$major.$minor")
-            tags+=(--tag "$REGISTRY_IMAGE:$major")
-            tags+=(--tag "$REGISTRY_IMAGE:latest")
-          fi
+          mapfile -t existing_tags < <(git tag --list 'v*')
+          alias_output="$(python3 scripts/release_aliases.py "$VERSION_NUMBER" "${existing_tags[@]}")"
+          mapfile -t aliases <<< "$alias_output"
+          tags=()
+          for alias in "${aliases[@]}"; do
+            tags+=(--tag "$REGISTRY_IMAGE:$alias")
+          done
           docker buildx imagetools create "${tags[@]}" \
             --metadata-file "$RUNNER_TEMP/release-manifest-metadata.json" \
             "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER" \

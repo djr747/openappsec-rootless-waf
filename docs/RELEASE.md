@@ -73,8 +73,10 @@ version.
    `publish-and-release` merges those two published image indexes with
    `docker buildx imagetools create`, verifies that exactly `linux/amd64` and
    `linux/arm64` are present, and checks the published digest against the
-   metadata produced by the merge. Stable releases publish `X.Y.Z`, `X.Y`, `X`,
-   and `latest`; prereleases do not update `latest`. No QEMU multi-platform
+   metadata produced by the merge. Stable releases always publish `X.Y.Z`;
+   `X.Y`, `X`, and `latest` advance only when that version is the newest stable
+   tag. Older stable releases and prereleases publish only their exact version
+   tag and do not advance stable aliases. No QEMU multi-platform
    build or duplicate tag push is used. The workflow generates both SBOMs from
    the published digest before creating the GitHub release, passes them as
    release assets in the same `gh release create --verify-tag` call, and uses

@@ -40,7 +40,7 @@ class DeploymentDocumentationTests(unittest.TestCase):
             if "/usr/local/sbin/prepare-rootless-layout.sh" in line and not line.strip().startswith("#")
         )
         self.assertIn("/usr/local/sbin/prepare-rootless-layout.sh", helper_line)
-        self.assertIn(". ./.env", guide)
+        self.assertIn("--env-file /opt/waf/.env", guide)
         self.assertIn("getfacl -p /opt/waf/deployment/appsec/local_policy.yaml", guide)
         phase_four = guide.split("## Runbook phase 4", 1)[1].split("## Runbook phase 5", 1)[0]
         self.assertNotIn("Copy [`../examples/deployment/acme-certificates.example.json`]", phase_four)
@@ -68,7 +68,9 @@ class DeploymentDocumentationTests(unittest.TestCase):
         block = layout.split("```bash\n", 1)[1].split("```", 1)[0]
         self.assertTrue(block.lstrip().startswith("sudo install"), block)
         self.assertIn("/usr/local/sbin/prepare-rootless-layout.sh", block)
-        self.assertIn(". ./.env", block)
+        self.assertIn("--env-file /opt/waf/.env", block)
+        self.assertNotIn(". ./.env", block)
+        self.assertNotIn("set -a", block)
         self.assertIn("prepare-rootless-layout.sh", block)
         self.assertIn("getfacl -p", block)
         self.assertNotIn("sudo --preserve-env", block)

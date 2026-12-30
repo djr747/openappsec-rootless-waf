@@ -3,6 +3,38 @@ set -Eeuo pipefail
 umask 077
 
 fail() { printf 'layout preparation error: %s\n' "$*" >&2; exit 1; }
+
+# Parse only the path assignments used by this helper. Never source or eval
+# a runtime-writable Compose file in a privileged shell.
+if [[ ${1:-} == "--env-file" ]]; then
+    [[ $# -eq 2 ]] || fail "Usage: ${0##*/} [--env-file FILE]"
+    env_file=$2
+    [[ $env_file == /* && -f $env_file && ! -L $env_file ]] || \
+        fail "Environment file must be a regular, non-symlink absolute path: $env_file"
+
+    declare -A env_values=()
+    key=
+    value=
+    while IFS='=' read -r key value || [[ -n $key ]]; do
+        key=${key%$'\r'}
+        value=${value%$'\r'}
+        case $key in
+            WAF_PROJECT_ROOT|WAF_STATE_ROOT|WAF_ACME_CONFIG_PATH|WAF_SECRET_ROOT|WAF_AGENT_TOKEN_FILE|WAF_CROWDSEC_CONFIG_PATH)
+                [[ -z ${env_values[$key]+present} ]] || fail "Duplicate $key in $env_file"
+                env_values[$key]=$value
+                ;;
+        esac
+    done < "$env_file"
+
+    for name in WAF_PROJECT_ROOT WAF_STATE_ROOT WAF_ACME_CONFIG_PATH WAF_SECRET_ROOT WAF_AGENT_TOKEN_FILE WAF_CROWDSEC_CONFIG_PATH; do
+        [[ -n ${env_values[$name]+present} ]] || fail "Missing $name in $env_file"
+        printf -v "$name" '%s' "${env_values[$name]}"
+        export "$name"
+    done
+elif [[ $# -gt 0 ]]; then
+    fail "Usage: ${0##*/} [--env-file FILE]"
+fi
+
 : "${WAF_PROJECT_ROOT:?Set WAF_PROJECT_ROOT to the private deployment root.}"
 : "${WAF_STATE_ROOT:?Set WAF_STATE_ROOT to a private persistent state directory.}"
 : "${WAF_ACME_CONFIG_PATH:?Set WAF_ACME_CONFIG_PATH to the declarative ACME manifest.}"

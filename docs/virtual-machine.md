@@ -160,22 +160,10 @@ The rootless UID mapping means container UID 65532 maps to the first subordinate
 ```bash
 sudo install -m 0755 -o root -g root /opt/waf/scripts/vm/prepare-rootless-layout.sh /usr/local/sbin/prepare-rootless-layout.sh
 
-# Read validated values from .env and pass them as environment variables
-cd /opt/waf
-set -a
-. ./.env
-set +a
+# The helper reads only allowlisted assignments and never evaluates .env.
+sudo WAF_SUBUID_START="$(awk -F: -v user=waf-runtime "\$1 == user { print \$2; exit }" /etc/subuid)" \
+     /usr/local/sbin/prepare-rootless-layout.sh --env-file /opt/waf/.env
 
-sudo WAF_PROJECT_ROOT="$WAF_PROJECT_ROOT" \
-     WAF_STATE_ROOT="$WAF_STATE_ROOT" \
-     WAF_ACME_CONFIG_PATH="$WAF_ACME_CONFIG_PATH" \
-     WAF_SECRET_ROOT="$WAF_SECRET_ROOT" \
-     WAF_AGENT_TOKEN_FILE="$WAF_AGENT_TOKEN_FILE" \
-     WAF_CROWDSEC_CONFIG_PATH="$WAF_CROWDSEC_CONFIG_PATH" \
-     WAF_SUBUID_START="$(awk -F: -v user=waf-runtime "\$1 == user { print \$2; exit }" /etc/subuid)" \
-     /usr/local/sbin/prepare-rootless-layout.sh
-
-getfacl -p "$WAF_SECRET_ROOT" "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"
 getfacl -p /opt/waf/deployment/appsec/local_policy.yaml /opt/waf/deployment/nginx/conf.d /opt/waf/deployment/nginx/conf.d/*.conf
 ```
 

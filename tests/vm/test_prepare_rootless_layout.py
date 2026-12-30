@@ -18,7 +18,7 @@ PATH_VARIABLES = (
 
 
 class PrepareRootlessLayoutTests(unittest.TestCase):
-    def run_layout(self, overrides):
+    def run_layout(self, overrides, use_env_file=False, env_file_extra=""):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
             fake_bin = temp / "bin"
@@ -87,8 +87,22 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                     "CALL_LOG": str(call_log),
                 }
             )
+            if use_env_file:
+                env_file = temp / "deployment.env"
+                env_file.write_text(
+                    env_file_extra
+                    + "\n"
+                    + "\n".join(f"{name}={values[name]}" for name in PATH_VARIABLES)
+                    + "\n",
+                    encoding="utf-8",
+                )
+                for name in PATH_VARIABLES:
+                    env.pop(name, None)
+                command = ["bash", str(SCRIPT), "--env-file", str(env_file)]
+            else:
+                command = ["bash", str(SCRIPT)]
             result = subprocess.run(
-                ["bash", str(SCRIPT)],
+                command,
                 cwd=temp,
                 env=env,
                 capture_output=True,
@@ -114,6 +128,19 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
         for variable in PATH_VARIABLES:
             with self.subTest(variable=variable):
                 self.assert_rejected_before_mutation(variable, "{temp}/nested/../target")
+
+    def test_env_file_is_read_as_data(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            marker = Path(temp_dir) / "env-file-was-executed"
+            result, _ = self.run_layout(
+                {},
+                use_env_file=True,
+                env_file_extra=f"WAF_UNRELATED=$(touch {marker})",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("Rootless bind-mount paths prepared", result.stdout)
+
     def test_private_configuration_gets_mapped_uid_acl(self):
         result, calls = self.run_layout({})
         self.assertEqual(result.returncode, 0, result.stderr)
