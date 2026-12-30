@@ -160,12 +160,16 @@ The rootless UID mapping means container UID 65532 maps to the first subordinate
 ```bash
 sudo install -m 0755 -o root -g root /opt/waf/scripts/vm/prepare-rootless-layout.sh /usr/local/sbin/prepare-rootless-layout.sh
 
-# The helper reads only allowlisted assignments and never evaluates .env.
+# The helper reads plain KEY=VALUE assignments and never evaluates .env.
+# WAF_ALLOWED_ROOTS is selected by the privileged caller, not by the env file.
 sudo WAF_SUBUID_START="$(awk -F: -v user=waf-runtime "\$1 == user { print \$2; exit }" /etc/subuid)" \
+     WAF_ALLOWED_ROOTS="/opt/waf:/home/waf-runtime" \
      /usr/local/sbin/prepare-rootless-layout.sh --env-file /opt/waf/.env
 
 getfacl -p /opt/waf/deployment/appsec/local_policy.yaml /opt/waf/deployment/nginx/conf.d /opt/waf/deployment/nginx/conf.d/*.conf
 ```
+
+The env-file parser accepts only plain `KEY=VALUE` assignments for its six path variables. Quoted values, `export` prefixes, and shell expansion are rejected rather than evaluated. `WAF_ALLOWED_ROOTS` is a colon-separated list of existing, non-symlink directories chosen by the privileged caller; every declared path and ACL update is restricted to those roots.
 
 The helper validates existing private inputs: the declarative manifest, agent token, CrowdSec configuration, policy, and NGINX route files. It creates only the persistent agent-state directories and applies the required ACLs; it does not create or replace configuration inputs. Docker named volumes own the ACME account/key state and HTTP-01 challenge files inside the container; no host certificate directory or host renewal writer is required. For the private declarative manifest, token, CrowdSec configuration, policy, and NGINX route files, the helper grants the host UID mapped from container UID 65532 traverse-only access to parent directories, read/traverse access to the NGINX route directory, and read-only access to each file. The example secret files are below `/home/waf-runtime/.config/waf/secrets`; the helper adds the required ACL entries because the mapped UID is not the `waf-runtime` account. It grants no directory-list permission to parent directories. Re-run the helper after rotating or replacing any declared file, because a new inode does not inherit the old file ACL. Confirm readability with the actual rootless daemon; do not make these files world-readable.
 

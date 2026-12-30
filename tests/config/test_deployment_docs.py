@@ -69,6 +69,7 @@ class DeploymentDocumentationTests(unittest.TestCase):
         self.assertTrue(block.lstrip().startswith("sudo install"), block)
         self.assertIn("/usr/local/sbin/prepare-rootless-layout.sh", block)
         self.assertIn("--env-file /opt/waf/.env", block)
+        self.assertIn('WAF_ALLOWED_ROOTS="/opt/waf:/home/waf-runtime"', block)
         self.assertNotIn(". ./.env", block)
         self.assertNotIn("set -a", block)
         self.assertIn("prepare-rootless-layout.sh", block)

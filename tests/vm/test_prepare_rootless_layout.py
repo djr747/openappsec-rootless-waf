@@ -18,7 +18,15 @@ PATH_VARIABLES = (
 
 
 class PrepareRootlessLayoutTests(unittest.TestCase):
-    def run_layout(self, overrides, use_env_file=False, env_file_extra=""):
+    def run_layout(
+        self,
+        overrides,
+        use_env_file=False,
+        env_file_extra="",
+        allowed_roots=None,
+        return_context=False,
+        env_file_prefix="",
+    ):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
             fake_bin = temp / "bin"
@@ -29,8 +37,6 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                 "id": "#!/bin/sh\ncase \"$1\" in -u|-g) printf '65532\\n' ;; *) printf '65532\\n' ;; esac\n",
                 "install": "#!/bin/sh\nprintf 'install %s\\n' \"$*\" >> \"$CALL_LOG\"\n",
                 "setfacl": "#!/bin/sh\nprintf 'setfacl %s\\n' \"$*\" >> \"$CALL_LOG\"\n",
-                # Keep the pre-fix parent walk finite when given a relative path.
-                "dirname": "#!/bin/sh\nprintf '/\\n'\n",
             }
             for name, contents in commands.items():
                 command = fake_bin / name
@@ -84,6 +90,7 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                     "PATH": str(fake_bin) + os.pathsep + env["PATH"],
                     "WAF_SUBUID_START": "100000",
                     "WAF_RUNTIME_USER": "waf-runtime",
+                    "WAF_ALLOWED_ROOTS": str(allowed_roots or temp).replace("{temp}", str(temp)),
                     "CALL_LOG": str(call_log),
                 }
             )
@@ -92,7 +99,7 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                 env_file.write_text(
                     env_file_extra
                     + "\n"
-                    + "\n".join(f"{name}={values[name]}" for name in PATH_VARIABLES)
+                    + "\n".join(f"{env_file_prefix}{name}={values[name]}" for name in PATH_VARIABLES)
                     + "\n",
                     encoding="utf-8",
                 )
@@ -111,6 +118,8 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
                 check=False,
             )
             calls = call_log.read_text() if call_log.exists() else ""
+            if return_context:
+                return result, calls, temp
             return result, calls
 
     def assert_rejected_before_mutation(self, variable, value):
@@ -141,6 +150,33 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertIn("Rootless bind-mount paths prepared", result.stdout)
 
+    def test_env_file_rejects_unsupported_syntax_before_mutation(self):
+        cases = (
+            (
+                "quoted",
+                {"WAF_CROWDSEC_CONFIG_PATH": '"{temp}/project/crowdsec.conf"'},
+                "",
+                "Quoted",
+            ),
+            ("export", {}, "export ", "Unsupported"),
+            (
+                "expansion",
+                {"WAF_CROWDSEC_CONFIG_PATH": "{temp}/project/$(touch should-not-run).conf"},
+                "",
+                "expansion",
+            ),
+        )
+        for name, overrides, prefix, message in cases:
+            with self.subTest(name=name):
+                result, calls = self.run_layout(
+                    overrides,
+                    use_env_file=True,
+                    env_file_prefix=prefix,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stderr, message)
+                self.assertEqual(calls, "")
+
     def test_private_configuration_gets_mapped_uid_acl(self):
         result, calls = self.run_layout({})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -157,15 +193,35 @@ class PrepareRootlessLayoutTests(unittest.TestCase):
             calls,
             rf"setfacl -m u:{mapped_uid}:r-- .*/deployment/nginx/conf.d/00-shared.conf",
         )
-    def test_each_declared_secret_file_gets_parent_traverse_acl(self):
-        result, calls = self.run_layout({})
+    def test_env_file_rejects_paths_outside_allowed_roots_before_mutation(self):
+        result, calls, _ = self.run_layout(
+            {
+                "WAF_STATE_ROOT": "{temp}/project/state",
+                "WAF_SECRET_ROOT": "{temp}/project/secrets",
+                "WAF_ACME_CONFIG_PATH": "{temp}/project/acme.json",
+                "WAF_AGENT_TOKEN_FILE": "{temp}/project/token",
+                "WAF_CROWDSEC_CONFIG_PATH": "{temp}/outside.conf",
+            },
+            use_env_file=True,
+            allowed_roots="{temp}/project",
+            return_context=True,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, "allowed root")
+        self.assertEqual(calls, "")
+
+    def test_parent_traverse_acls_stay_within_allowed_root(self):
+        result, calls, temp = self.run_layout({}, return_context=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         mapped_uid = 100000 + 65531
-        self.assertEqual(
-            calls.splitlines().count(f"setfacl -m u:{mapped_uid}:--x /"),
-            6,
-            calls,
-        )
+        traverse_paths = [
+            line.rsplit(" ", 1)[1]
+            for line in calls.splitlines()
+            if line.startswith(f"setfacl -m u:{mapped_uid}:--x ")
+        ]
+        self.assertTrue(traverse_paths, calls)
+        for path in traverse_paths:
+            self.assertTrue(Path(path).is_relative_to(temp), path)
 
 
 if __name__ == "__main__":

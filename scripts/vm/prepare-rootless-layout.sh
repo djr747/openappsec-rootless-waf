@@ -18,8 +18,17 @@ if [[ ${1:-} == "--env-file" ]]; then
     while IFS='=' read -r key value || [[ -n $key ]]; do
         key=${key%$'\r'}
         value=${value%$'\r'}
+        if [[ $key =~ ^[[:space:]]*export[[:space:]]+(WAF_PROJECT_ROOT|WAF_STATE_ROOT|WAF_ACME_CONFIG_PATH|WAF_SECRET_ROOT|WAF_AGENT_TOKEN_FILE|WAF_CROWDSEC_CONFIG_PATH)[[:space:]]*$ ]]; then
+            fail "Unsupported assignment syntax for $key; use plain KEY=VALUE"
+        fi
         case $key in
             WAF_PROJECT_ROOT|WAF_STATE_ROOT|WAF_ACME_CONFIG_PATH|WAF_SECRET_ROOT|WAF_AGENT_TOKEN_FILE|WAF_CROWDSEC_CONFIG_PATH)
+                [[ ${value:0:1} != "'" && ${value:0:1} != '"' ]] || \
+                    fail "Quoted values are not supported in $key; use plain KEY=VALUE"
+                printf -v backtick '%b' '\x60'
+                case $value in
+                    *"$"*|*"$backtick"*) fail "Shell expansion is not supported in $key" ;;
+                esac
                 [[ -z ${env_values[$key]+present} ]] || fail "Duplicate $key in $env_file"
                 env_values[$key]=$value
                 ;;
@@ -56,8 +65,53 @@ require_normalized_absolute_path() {
 for path_variable in WAF_PROJECT_ROOT WAF_STATE_ROOT WAF_SECRET_ROOT WAF_ACME_CONFIG_PATH WAF_AGENT_TOKEN_FILE WAF_CROWDSEC_CONFIG_PATH; do
     require_normalized_absolute_path "$path_variable" "${!path_variable}"
 done
+
+# The environment file is writable by the runtime user. Only paths below roots
+# selected by the privileged caller may be exposed to the container.
+command -v realpath >/dev/null 2>&1 || fail 'realpath is required for path containment checks'
+allowed_roots_string=${WAF_ALLOWED_ROOTS:-/opt/waf:/home/waf-runtime}
+[[ -n $allowed_roots_string ]] || fail 'WAF_ALLOWED_ROOTS must not be empty'
+IFS=':' read -r -a allowed_roots <<< "$allowed_roots_string"
+canonical_allowed_roots=()
+for allowed_root in "${allowed_roots[@]}"; do
+    [[ -n $allowed_root ]] || fail 'WAF_ALLOWED_ROOTS contains an empty entry'
+    require_normalized_absolute_path 'WAF_ALLOWED_ROOTS entry' "$allowed_root"
+    [[ $allowed_root != / && -d $allowed_root && ! -L $allowed_root ]] || \
+        fail "Allowed root must be an existing non-symlink directory: $allowed_root"
+    canonical_root=$(realpath -e -- "$allowed_root") || fail "Could not resolve allowed root: $allowed_root"
+    [[ $canonical_root != / ]] || fail 'Allowed roots must not resolve to /'
+    canonical_allowed_roots+=("$canonical_root")
+done
+
+canonical_contained_path() {
+    local value=$1
+    local canonical
+    local root
+    canonical=$(realpath -m -- "$value") || fail "Could not resolve path: $value"
+    for root in "${canonical_allowed_roots[@]}"; do
+        if [[ $canonical == "$root" || $canonical == "$root"/* ]]; then
+            printf '%s\n' "$canonical"
+            return 0
+        fi
+    done
+    fail "path must be within an allowed root: $value"
+}
+
 [[ $WAF_PROJECT_ROOT != / && -d $WAF_PROJECT_ROOT && ! -L $WAF_PROJECT_ROOT ]] || \
     fail 'WAF_PROJECT_ROOT must be an existing non-symlink deployment directory'
+for path_variable in WAF_STATE_ROOT WAF_SECRET_ROOT; do
+    [[ ! -L ${!path_variable} ]] || fail "$path_variable must not be a symlink"
+done
+for path_variable in WAF_ACME_CONFIG_PATH WAF_AGENT_TOKEN_FILE WAF_CROWDSEC_CONFIG_PATH; do
+    value=${!path_variable}
+    [[ -f $value && ! -L $value ]] || \
+        fail "declared file must be an existing regular non-symlink file: $value"
+done
+for path_variable in WAF_PROJECT_ROOT WAF_STATE_ROOT WAF_SECRET_ROOT WAF_ACME_CONFIG_PATH WAF_AGENT_TOKEN_FILE WAF_CROWDSEC_CONFIG_PATH; do
+    canonical=$(canonical_contained_path "${!path_variable}") || exit 1
+    printf -v "$path_variable" '%s' "$canonical"
+    export "$path_variable"
+done
 
 runtime_user=${WAF_RUNTIME_USER:-waf-runtime}
 runtime_uid=$(id -u "$runtime_user") || fail "runtime account does not exist: $runtime_user"
@@ -82,25 +136,61 @@ for declared_file in \
         fail "declared file must be an existing regular non-symlink file: $declared_file"
 done
 
+for directory in "$WAF_STATE_ROOT/data" "$WAF_STATE_ROOT/logs"; do
+    [[ ! -L $directory ]] || fail "state directory must not be a symlink: $directory"
+done
+state_data_dir=$(canonical_contained_path "$WAF_STATE_ROOT/data") || exit 1
+state_log_dir=$(canonical_contained_path "$WAF_STATE_ROOT/logs") || exit 1
+policy_file=$(canonical_contained_path "$policy_file") || exit 1
+nginx_conf_dir=$(canonical_contained_path "$nginx_conf_dir") || exit 1
+shopt -s nullglob
+route_files=("$nginx_conf_dir"/*.conf)
+shopt -u nullglob
+((${#route_files[@]} > 0)) || fail "private NGINX configuration contains no .conf files: $nginx_conf_dir"
+canonical_route_files=()
+for route_file in "${route_files[@]}"; do
+    [[ -f $route_file && ! -L $route_file ]] || \
+        fail "declared file must be an existing regular non-symlink file: $route_file"
+    canonical_route=$(canonical_contained_path "$route_file") || exit 1
+    canonical_route_files+=("$canonical_route")
+done
+route_files=("${canonical_route_files[@]}")
+
 grant_traverse_parents() {
     local path=$1
     local parent
+    local root
+    local inside
+    for root in "${canonical_allowed_roots[@]}"; do
+        [[ $path != "$root" ]] || return 0
+    done
     parent=$(dirname -- "$path")
     while :; do
-        setfacl -m "u:${mapped_uid}:--x" "$parent"
-        [[ $parent == / ]] && break
+        inside=false
+        for root in "${canonical_allowed_roots[@]}"; do
+            if [[ $parent == "$root" || $parent == "$root"/* ]]; then
+                inside=true
+                break
+            fi
+        done
+        [[ $inside == true ]] || fail "ACL path escapes allowed roots: $path"
+        setfacl -m "u:${mapped_uid}:--x" -- "$parent"
+        for root in "${canonical_allowed_roots[@]}"; do
+            [[ $parent != "$root" ]] || return 0
+        done
+        [[ $parent != / ]] || fail "ACL path escapes allowed roots: $path"
         parent=$(dirname -- "$parent")
     done
 }
 
-for directory in "$WAF_STATE_ROOT/data" "$WAF_STATE_ROOT/logs" "$WAF_SECRET_ROOT"; do
+for directory in "$state_data_dir" "$state_log_dir" "$WAF_SECRET_ROOT"; do
     install -d -o "$runtime_uid" -g "$runtime_gid" -m 0700 "$directory"
 done
-for directory in "$WAF_STATE_ROOT/data" "$WAF_STATE_ROOT/logs"; do
+for directory in "$state_data_dir" "$state_log_dir"; do
     setfacl -m "u:${mapped_uid}:rwx,d:u:${mapped_uid}:rwx" "$directory"
 done
-# The rootless host UID mapped to container UID 65532 must traverse every
-# parent directory, but it does not need directory-list permission there.
+# The rootless host UID mapped to container UID 65532 must traverse parents
+# within an allowed root, but it does not need directory-list permission there.
 grant_traverse_parents "$WAF_SECRET_ROOT"
 setfacl -m "u:${mapped_uid}:--x" "$WAF_SECRET_ROOT"
 for declared_file in "$WAF_ACME_CONFIG_PATH" "$WAF_AGENT_TOKEN_FILE" "$WAF_CROWDSEC_CONFIG_PATH"; do
