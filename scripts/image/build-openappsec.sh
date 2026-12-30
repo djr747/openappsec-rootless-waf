@@ -17,9 +17,12 @@ set -a
 # shellcheck source=/dev/null
 . "$image_config"
 set +a
-: "${DHI_BUILD:?DHI_BUILD is required in config/image-build.env}"
-: "${OPENAPPSEC_SOURCE_ARM64:?OPENAPPSEC_SOURCE_ARM64 is required in config/image-build.env}"
-: "${OPENAPPSEC_SOURCE_REPOSITORY:?OPENAPPSEC_SOURCE_REPOSITORY is required in config/image-build.env}"
+for name in OPENAPPSEC_SOURCE_AMD64 OPENAPPSEC_SOURCE_ARM64 OPENAPPSEC_SOURCE_REPOSITORY DHI_BUILD GO_BUILD DHI_RUNTIME; do
+    [[ -n ${!name:-} ]] || {
+        printf '%s is required in config/image-build.env\n' "$name" >&2
+        exit 1
+    }
+done
 
 mkdir -p "$output"
 build=(
@@ -28,9 +31,12 @@ build=(
     --target openappsec-binaries
     --output "type=local,dest=$output"
     --provenance=false
-    --build-arg "DHI_BUILD=$DHI_BUILD"
+    --build-arg "OPENAPPSEC_SOURCE_AMD64=$OPENAPPSEC_SOURCE_AMD64"
     --build-arg "OPENAPPSEC_SOURCE_ARM64=$OPENAPPSEC_SOURCE_ARM64"
     --build-arg "OPENAPPSEC_SOURCE_REPOSITORY=$OPENAPPSEC_SOURCE_REPOSITORY"
+    --build-arg "DHI_BUILD=$DHI_BUILD"
+    --build-arg "GO_BUILD=$GO_BUILD"
+    --build-arg "DHI_RUNTIME=$DHI_RUNTIME"
 )
 if [[ -n ${DOCKER_CACHE_FROM:-} ]]; then
     read -r -a cache_from <<< "$DOCKER_CACHE_FROM"
