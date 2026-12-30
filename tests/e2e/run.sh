@@ -81,7 +81,6 @@ awk '$0 != "    exceptions: [ci-deny]" { print; next } { removed++ } END { exit 
     "$fixture/local_policy.yaml" >"$work/control.yaml"
 chmod 0644 "$work/ca.pem" "$work/control.yaml"
 
-docker image inspect "$reference" >/dev/null 2>&1 || docker pull "$reference"
 docker image inspect "$WAF_PROBE_IMAGE" >/dev/null 2>&1 || docker pull "$WAF_PROBE_IMAGE"
 docker network create --internal "$network" >/dev/null
 created_network=true
@@ -93,7 +92,7 @@ fog=$(docker run --detach --init --name "$fog_name" --network "$network" --netwo
     --mount "type=bind,src=$work/fog.pem,dst=/fixture/fog.pem,readonly" \
     --mount "type=bind,src=$work/fog.key,dst=/fixture/fog.key,readonly" \
     --mount "type=bind,src=$work/waap.policy,dst=/fixture/waap.policy,readonly" \
-    --entrypoint /usr/bin/python3 "$reference" -u /fixture/fog.py)
+    --entrypoint /usr/bin/python3 "$WAF_PROBE_IMAGE" -u /fixture/fog.py)
 
 if [[ $WAF_TEST_KIND == custom ]]; then
     printf '%s\n' 'ci-openappsec-token' >"$work/agent-token"

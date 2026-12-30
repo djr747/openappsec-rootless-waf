@@ -256,6 +256,8 @@ jobs:
     needs: waf-image-build-amd64
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      WAF_PROBE_IMAGE: openappsec-rootless-waf:ci-probe-amd64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,6 +291,11 @@ jobs:
           docker load -i "$RUNNER_TEMP/waf-image-amd64.tar"
           docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci-amd64 --version
           test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci-amd64)" = 65532:65532
+      - name: Build architecture-matched test probe image
+        run: |
+          set -Eeuo pipefail
+          docker build --platform linux/amd64 --tag "$WAF_PROBE_IMAGE" tests/e2e/probe
+          test "$(docker image inspect --format '{{.Architecture}}/{{.Os}}' "$WAF_PROBE_IMAGE")" = "amd64/linux"
       - name: Verify real open-appsec enforcement and metrics
         env:
           WAF_TEST_IMAGE: openappsec-rootless-waf:ci-amd64
@@ -308,6 +315,8 @@ jobs:
     if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 35
+    env:
+      WAF_PROBE_IMAGE: openappsec-rootless-waf:ci-probe-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -346,6 +355,11 @@ jobs:
           docker load -i "$RUNNER_TEMP/waf-image-arm64.tar"
           docker run --rm --entrypoint /usr/local/bin/lego openappsec-rootless-waf:ci-arm64 --version
           test "$(docker image inspect --format '{{.Config.User}}' openappsec-rootless-waf:ci-arm64)" = 65532:65532
+      - name: Build architecture-matched test probe image
+        run: |
+          set -Eeuo pipefail
+          docker build --platform linux/arm64 --tag "$WAF_PROBE_IMAGE" tests/e2e/probe
+          test "$(docker image inspect --format '{{.Architecture}}/{{.Os}}' "$WAF_PROBE_IMAGE")" = "arm64/linux"
       - name: Verify real open-appsec enforcement and metrics
         env:
           WAF_TEST_IMAGE: openappsec-rootless-waf:ci-arm64

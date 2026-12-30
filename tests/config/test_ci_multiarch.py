@@ -60,6 +60,22 @@ class CIMultiArchitectureTests(unittest.TestCase):
         self.assertIn("WAF_TEST_IMAGE: openappsec-rootless-waf:ci-arm64", job)
         self.assertIn("bash tests/e2e/run.sh", job)
 
+    def test_e2e_uses_architecture_matched_probe_image(self):
+        for job_name, architecture in (
+            ("waf-enforcement-e2e", "amd64"),
+            ("waf-enforcement-e2e-arm64", "arm64"),
+        ):
+            with self.subTest(job=job_name):
+                job = job_block(self.ci, job_name)
+                self.assertIn(
+                    f"WAF_PROBE_IMAGE: openappsec-rootless-waf:ci-probe-{architecture}",
+                    job,
+                )
+                self.assertIn(f"docker build --platform linux/{architecture}", job)
+        run = (ROOT / "tests/e2e/run.sh").read_text(encoding="utf-8")
+        self.assertIn('--entrypoint /usr/bin/python3 "$WAF_PROBE_IMAGE"', run)
+        self.assertNotIn('--entrypoint /usr/bin/python3 "$reference"', run)
+
     def test_e2e_rootless_daemons_are_native(self):
         for job_name, architecture in (
             ("waf-enforcement-e2e", "amd64"),

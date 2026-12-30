@@ -10,7 +10,7 @@ The repository has three workflows with separate jobs for each function: CI, sec
 - Building and publishing the static WAF runtime binary as a short-lived artifact.
 - Building and testing the read-only status UI in a rootless Docker daemon.
 - Building the project-owned WAF image with separate native AMD64 and ARM64 jobs, including the pinned open-appsec attachment and NGINX build, then passing each exact per-architecture image artifact to its corresponding end-to-end job.
-- Exercising real open-appsec policy enforcement and metrics through the custom image.
+- Exercising real open-appsec policy enforcement and metrics through the custom image. Each E2E job builds a test-only Alpine Python/curl probe for its own architecture, so the AMD64 vendor reference is never executed on ARM64.
 - Running the release-readiness checks for `VERSION`, `CHANGELOG.md`, the release script, workflow structure, deployment documentation, and security workflow invariants.
 
 The WAF image build uses the read-only Docker Hardened Images credentials. It does not push an image to a registry. `waf-image-build-amd64` runs on `ubuntu-24.04`; `waf-image-build-arm64` runs natively on `ubuntu-26.04-arm` only for pull requests and pushes to `main` (develop pushes and manual dispatch build AMD64 only). The direct Buildx steps expose the GitHub Actions runtime and configure independent `type=gha` caches with `mode=max` scopes `waf-amd64` and `waf-arm64`; cache export failures are non-fatal. Each job loads its exact tar artifact into the corresponding rootless E2E job. Every rootless CI Docker setup uses `set-host: true`, so the rootless image save/load and test steps share the action-managed socket.
