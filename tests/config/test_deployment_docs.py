@@ -89,7 +89,7 @@ class DeploymentDocumentationTests(unittest.TestCase):
         buildx = phase_three.split("Ordinary local builds use", 1)[1].split("Create the two", 1)[0]
         for value in (
             "DOCKER_BUILDX=1",
-            "DOCKER_PLATFORMS=linux/amd64,linux/arm64",
+            "DOCKER_PLATFORMS=linux/amd64",
             "DOCKER_PUSH=1",
             "--preserve-env=DOCKER_BUILDX,DOCKER_PLATFORMS,DOCKER_PUSH",
         ):

@@ -330,12 +330,8 @@ jobs:
             tagged_commit="$(git rev-parse --verify "refs/tags/ci-publish-pin^{commit}")"
             test "$tagged_commit" = "$RELEASE_REF"
           fi
-      - name: Build and push the multi-architecture release image
+      - name: Build and push the release image
         id: build
-        # NOTE: The published image is rebuilt with --pull, which may fetch updated base image layers.
-        # The candidate scan in build-and-scan-candidate provides assurance for the build process and
-        # base image layers at scan time. If base tags are updated between candidate scan and publish,
-        # the published image may differ. This is a known limitation of the release workflow.
         env:
           DOCKER_BUILDX: '1'
           DOCKER_PUSH: '1'

@@ -108,7 +108,7 @@ Ordinary local builds use `docker build --pull`. For the multi-architecture rele
 
 ```bash
 export DOCKER_BUILDX=1
-export DOCKER_PLATFORMS=linux/amd64,linux/arm64
+export DOCKER_PLATFORMS=linux/amd64
 export DOCKER_PUSH=1
 sudo -u waf-runtime --preserve-env=DOCKER_BUILDX,DOCKER_PLATFORMS,DOCKER_PUSH \
   env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" DOCKER_HOST="unix:///run/user/$(id -u waf-runtime)/docker.sock" \

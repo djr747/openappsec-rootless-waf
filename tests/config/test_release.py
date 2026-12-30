@@ -100,7 +100,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("exit 1", release)
         self.assertLess(
             release.index("Validate Snyk scan execution"),
-            release.index("Build and push the multi-architecture release image"),
+            release.index("Build and push the release image"),
         )
     def test_manual_recovery_pins_tagged_source_and_skips_published_releases(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
@@ -123,7 +123,7 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_existing_tag_is_verified_before_image_push(self) -> None:
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         tag_step = release.index("- name: Create or verify the release tag")
-        build_step = release.index("- name: Build and push the multi-architecture release image")
+        build_step = release.index("- name: Build and push the release image")
         self.assertLess(tag_step, build_step)
 
     def test_publish_rechecks_existing_tag_from_remote(self) -> None:
