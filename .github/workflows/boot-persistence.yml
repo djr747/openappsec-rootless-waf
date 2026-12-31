@@ -2,7 +2,7 @@ name: boot-persistence
 
 # Boot-persistence simulation: proves the real waf-compose.service user unit comes up
 # unattended at boot and survives a restart, using rootless Docker inside a nested
-# systemd container (the shape GitHub-hosted runners support; see boot-sim-userns-probe).
+# systemd container (the shape GitHub-hosted runners support).
 #
 # The WAF runtime image is replaced by a lightweight stand-in so "compose up" can be
 # proven to bring the stack up; real WAF enforcement stays covered by the E2E suite.
