@@ -14,7 +14,7 @@ on:
     paths:
       - 'tests/boot-sim/**'
       - '.github/workflows/boot-persistence.yml'
-      - 'scripts/certificates/waf-compose.service'
+      - 'config/systemd/user/waf-compose.service'
       - 'examples/deployment/compose.yaml'
 
 permissions:
@@ -35,9 +35,15 @@ jobs:
 
       - name: Boot nested container (systemd PID 1, unattended)
         run: |
+          # --cgroupns=private gives the nested systemd its own cgroup v2 namespace:
+          # Docker mounts a namespaced cgroup2 tree at /sys/fs/cgroup (nsdelegate) and
+          # PID 1 sits at 0::/, so the tree is self-consistent. With --cgroupns=host the
+          # container shares the runner's cgroup tree, and the internal uid-1000 slice
+          # rootless Docker needs never appears at the path the daemon probes
+          # (user.slice/user-1000.slice/cgroup.controllers), so container start fails.
+          # No host /sys/fs/cgroup bind-mount is needed; the namespace provides it.
           docker run -d --name waf-boot \
-            --privileged --cgroupns=host \
-            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --privileged --cgroupns=private \
             --tmpfs /run --tmpfs /tmp \
             waf-boot-sim:nested /sbin/init
           echo "container started; waf-boot-setup.service runs automatically at boot"

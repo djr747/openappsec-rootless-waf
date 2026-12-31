@@ -18,7 +18,7 @@ class DeploymentDocumentationTests(unittest.TestCase):
         self.assertIn("WAF_PROJECT_ROOT=/opt/waf", (ROOT / "examples/deployment/.env.example").read_text())
 
     def test_systemd_unit_is_rootless_and_ordered_after_docker(self):
-        unit = (ROOT / "scripts/certificates/waf-compose.service").read_text()
+        unit = (ROOT / "config/systemd/user/waf-compose.service").read_text()
         self.assertIn("Requires=docker.service", unit)
         self.assertIn("After=docker.service", unit)
         for directive in ("ExecStart", "ExecStop", "ExecReload"):

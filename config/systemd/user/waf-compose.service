@@ -1,3 +1,11 @@
+# waf-compose.service — systemd user service unit for the example rootless WAF VM.
+#
+# Brings the WAF Docker Compose stack up at boot and after a restart so the example
+# virtual machine reaches a running WAF unattended. Install it as a user unit for the
+# waf-runtime account (docs/virtual-machine.md, runbook phase 3); the boot-persistence
+# CI workflow (tests/boot-sim) proves the unattended bring-up. This is a service unit,
+# not a certificate-maintenance script: the WAF image owns its own ACME certificate and
+# key state in persistent volumes.
 [Unit]
 Description=Rootless openappsec WAF Compose deployment
 Requires=docker.service

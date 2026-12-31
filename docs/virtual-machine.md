@@ -65,7 +65,7 @@ The Docker output must identify rootless security mode. `cloud-init status` must
 
 ## Runbook phase 3 — Prepare the rootless image deployment
 
-Prepare the repository and deployment files first. Cloud-init creates `/opt/waf` as the deployment root owned by `waf-runtime`. Keep source and operator files in their defined locations: image Dockerfiles and runtime code in `docker/`, image inputs in `config/image-build.env`, build helpers in `scripts/image/`, host provisioning in `scripts/vm/`, the Compose container-lifecycle unit in `scripts/certificates/waf-compose.service`, and Compose plus runnable configuration examples in `examples/`. There is no Docker Bake/HCL entry point.
+Prepare the repository and deployment files first. Cloud-init creates `/opt/waf` as the deployment root owned by `waf-runtime`. Keep source and operator files in their defined locations: image Dockerfiles and runtime code in `docker/`, image inputs in `config/image-build.env`, build helpers in `scripts/image/`, host provisioning in `scripts/vm/`, the Compose container-lifecycle unit in `config/systemd/user/waf-compose.service`, and Compose plus runnable configuration examples in `examples/`. There is no Docker Bake/HCL entry point.
 
 Set `WAF_SOURCE_REF` to the full commit SHA of the reviewed source. The checkout is detached at `FETCH_HEAD`; do not substitute a moving branch. Verify that `rev-parse HEAD` prints the requested SHA before copying the tree.
 
@@ -203,7 +203,7 @@ Install only the systemd user unit for the Compose container lifecycle after the
 
 ```bash
 sudo -u waf-runtime install -d -m 0700 /home/waf-runtime/.config/systemd/user
-sudo -u waf-runtime install -m 0644 scripts/certificates/waf-compose.service /home/waf-runtime/.config/systemd/user/
+sudo -u waf-runtime install -m 0644 config/systemd/user/waf-compose.service /home/waf-runtime/.config/systemd/user/
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" systemctl --user daemon-reload
 sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -u waf-runtime)" systemctl --user enable --now waf-compose.service
 ```

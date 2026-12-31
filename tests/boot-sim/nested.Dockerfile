@@ -37,7 +37,7 @@ RUN useradd -m -s /bin/bash waf-runtime \
 RUN systemctl disable docker.service docker.socket 2>/dev/null || true
 
 # Deployment assets: the real unit + compose template + stand-in image recipe.
-COPY scripts/certificates/waf-compose.service /opt/waf/waf-compose.service
+COPY config/systemd/user/waf-compose.service /opt/waf/waf-compose.service
 COPY examples/deployment/compose.yaml        /opt/waf/examples/deployment/compose.yaml
 COPY tests/boot-sim/waf-standin.Dockerfile   /opt/waf/waf-standin.Dockerfile
 COPY tests/boot-sim/boot-setup.sh            /usr/local/sbin/waf-boot-setup.sh
