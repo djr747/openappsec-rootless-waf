@@ -1,0 +1,101 @@
+name: boot-persistence
+
+# Boot-persistence simulation: proves the real waf-compose.service user unit comes up
+# unattended at boot and survives a restart, using rootless Docker inside a nested
+# systemd container (the shape GitHub-hosted runners support; see boot-sim-userns-probe).
+#
+# The WAF runtime image is replaced by a lightweight stand-in so "compose up" can be
+# proven to bring the stack up; real WAF enforcement stays covered by the E2E suite.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'tests/boot-sim/**'
+      - '.github/workflows/boot-persistence.yml'
+      - 'scripts/certificates/waf-compose.service'
+      - 'examples/deployment/compose.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  boot-persistence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build nested boot-sim image
+        run: docker build -f tests/boot-sim/nested.Dockerfile -t waf-boot-sim:nested .
+
+      - name: Boot nested container (systemd PID 1, unattended)
+        run: |
+          docker run -d --name waf-boot \
+            --privileged --cgroupns=host \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --tmpfs /run --tmpfs /tmp \
+            waf-boot-sim:nested /sbin/init
+          echo "container started; waf-boot-setup.service runs automatically at boot"
+
+      - name: Assert stack is up after first boot
+        run: |
+          set -euo pipefail
+          # Wait for the automatic boot-setup service to finish (oneshot + RemainAfterExit).
+          ok=0
+          for i in $(seq 1 90); do
+            if docker exec waf-boot systemctl is-active waf-boot-setup.service 2>/dev/null | grep -qx active; then
+              ok=1; break
+            fi
+            sleep 5
+          done
+          [ "$ok" = 1 ] || { echo "boot-setup service never became active"; exit 1; }
+          echo "== boot-setup journal =="
+          docker exec waf-boot journalctl -u waf-boot-setup.service --no-pager 2>&1 | tail -40
+
+          uid="$(docker exec waf-boot id -u waf-runtime)"
+          USR="runuser -u waf-runtime -- env XDG_RUNTIME_DIR=/run/user/${uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus"
+          echo "== waf-compose.service (user unit) =="
+          docker exec waf-boot $USR systemctl --user is-active waf-compose.service
+          echo "== compose stack =="
+          docker exec waf-boot $USR docker compose --project-directory /opt/waf \
+            -f /opt/waf/examples/deployment/compose.yaml ps
+          echo "== assert waf container is running =="
+          docker exec waf-boot $USR docker inspect -f '{{.State.Running}}' waf | grep -qx true
+
+      - name: Restart leg (persistence across reboot)
+        run: |
+          set -euo pipefail
+          docker restart waf-boot
+          echo "restarted; waiting for automatic bring-up"
+          sleep 15
+          uid="$(docker exec waf-boot id -u waf-runtime)"
+          USR="runuser -u waf-runtime -- env XDG_RUNTIME_DIR=/run/user/${uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus"
+          ok=0
+          for i in $(seq 1 90); do
+            st="$(docker exec waf-boot $USR systemctl --user is-active waf-compose.service 2>/dev/null || true)"
+            if [ "$st" = active ]; then ok=1; break; fi
+            sleep 5
+          done
+          [ "$ok" = 1 ] || { echo "waf-compose.service not active after restart"; exit 1; }
+          echo "== after restart: waf-compose.service active =="
+          docker exec waf-boot $USR docker compose --project-directory /opt/waf \
+            -f /opt/waf/examples/deployment/compose.yaml ps
+          docker exec waf-boot $USR docker inspect -f '{{.State.Running}}' waf | grep -qx true
+          echo "PERSISTENCE_OK"
+
+      - name: Dump diagnostics on failure
+        if: failure()
+        run: |
+          echo "== container logs =="; docker logs waf-boot 2>&1 | tail -120 || true
+          echo "== boot-setup journal =="
+          docker exec waf-boot journalctl -u waf-boot-setup.service --no-pager 2>&1 | tail -80 || true
+          uid="$(docker exec waf-boot id -u waf-runtime 2>/dev/null || echo 1000)"
+          USR="runuser -u waf-runtime -- env XDG_RUNTIME_DIR=/run/user/${uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus"
+          echo "== user docker.service =="; docker exec waf-boot $USR systemctl --user status docker.service --no-pager 2>&1 | tail -30 || true
+          echo "== waf-compose.service =="; docker exec waf-boot $USR systemctl --user status waf-compose.service --no-pager 2>&1 | tail -30 || true
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f waf-boot >/dev/null 2>&1 || true
