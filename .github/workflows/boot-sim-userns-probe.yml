@@ -1,0 +1,63 @@
+name: boot-sim-userns-probe
+
+# Temporary probe: determine whether a GitHub-hosted runner allows the
+# uid-1000 nested user-namespace creation that rootless Docker requires
+# inside a nested systemd container. Answers whether the boot-persistence
+# sim is feasible in hosted CI or must be accepted-and-documented.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Runner context
+        run: |
+          echo "== kernel =="; uname -a
+          echo "== runner user =="; id
+          echo "== docker server =="; docker version --format '{{.Server.Version}}' 2>/dev/null || echo "no docker"
+          echo "== userns sysctls =="
+          sysctl kernel.unprivileged_userns_clone 2>/dev/null || echo "no kernel.unprivileged_userns_clone"
+          echo "max_user_namespaces=$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo n/a)"
+
+      - name: Build minimal probe image
+        run: |
+          cat > /tmp/probe.Dockerfile <<'EOF'
+          FROM debian:13
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+                util-linux uidmap \
+            && rm -rf /var/lib/apt/lists/* \
+            && useradd -m -s /bin/bash waf-runtime \
+            && usermod --add-subuids 231072-296607 --add-subgids 231072-296607 waf-runtime
+          EOF
+          docker build -t probe:userns -f /tmp/probe.Dockerfile /tmp
+
+      - name: uid-1000 nested userns (boot-sim requirement)
+        run: |
+          echo "== nested --privileged container: uid1000 creates userns =="
+          docker run --rm --privileged probe:userns bash -c '
+            echo "pid1 userns: $(readlink /proc/1/ns/user 2>/dev/null)"
+            if runuser -u waf-runtime -- unshare -U --map-user=1000 --map-group=1000 -- sh -c "echo UID1000_USERNS_OK; id -u"; then
+              echo "RESULT_UID1000_NESTED_USERNS=OK"
+            else
+              echo "RESULT_UID1000_NESTED_USERNS=FAIL"
+            fi
+          '
+          echo "== nested --userns=host container: uid1000 creates userns =="
+          docker run --rm --privileged --userns=host probe:userns bash -c '
+            if runuser -u waf-runtime -- unshare -U --map-user=1000 --map-group=1000 -- sh -c "echo UID1000_USERNS_OK"; then
+              echo "RESULT_UID1000_USERNSHOST=OK"
+            else
+              echo "RESULT_UID1000_USERNSHOST=FAIL"
+            fi
+          ' || echo "RESULT_UID1000_USERNSHOST=RUN_ERROR"
+          echo "== runner user direct userns (not nested) =="
+          if unshare -U --map-user="$(id -u)" --map-group="$(id -g)" -- sh -c "echo RUNNER_USER_USERNS_OK"; then
+            echo "RESULT_RUNNER_DIRECT_USERNS=OK"
+          else
+            echo "RESULT_RUNNER_DIRECT_USERNS=FAIL"
+          fi
