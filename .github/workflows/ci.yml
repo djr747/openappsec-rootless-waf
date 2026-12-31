@@ -153,14 +153,122 @@ jobs:
           bash scripts/image/build.sh status-ui "$STATUS_UI_TEST_IMAGE"
           bash tests/ui/run.sh
 
+  openappsec-binaries-amd64:
+    name: Build and cache OpenAppSec binaries (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify native AMD64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Compute the binary payload label
+        id: payload
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          alpine_version="${DHI_RUNTIME##*:}"
+          channel=""
+          if [[ "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+              channel="-dev"
+          fi
+          {
+              printf 'name=openappsec-binaries-amd64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+              printf 'scope=openappsec-amd64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build and cache the AMD64 OpenAppSec binary payload
+        env:
+          DOCKER_CACHE_FROM: type=gha,scope=${{ steps.payload.outputs.scope }}
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=${{ steps.payload.outputs.scope }},ignore-error=true
+        run: |
+          set -Eeuo pipefail
+          bash scripts/image/build-openappsec.sh amd64 "$RUNNER_TEMP/openappsec-binaries"
+      - name: Record the AMD64 payload metadata
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          {
+              printf 'arch=amd64\n'
+              printf 'alpine=%s\n' "${DHI_RUNTIME##*:}"
+              printf 'openappsec=%s\n' "$OPENAPPSEC_SOURCE_REF"
+              printf 'repository=%s\n' "$OPENAPPSEC_SOURCE_REPOSITORY"
+          } > "$RUNNER_TEMP/openappsec-binaries/openappsec-payload.txt"
+      - name: Package the AMD64 OpenAppSec binary payload
+        run: |
+          set -Eeuo pipefail
+          archive="$RUNNER_TEMP/${{ steps.payload.outputs.name }}.tar"
+          tar -C "$RUNNER_TEMP/openappsec-binaries" -cf "$archive" output openappsec-payload.txt
+          test -s "$archive"
+      - name: Upload the AMD64 OpenAppSec binary payload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.payload.outputs.name }}.tar
+          path: ${{ runner.temp }}/${{ steps.payload.outputs.name }}.tar
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
   waf-image-build-amd64:
     name: Build hardened WAF container (amd64)
+    if: ${{ needs.openappsec-binaries-amd64.result == 'success' }}
+    needs: openappsec-binaries-amd64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compute the binary payload label
+        id: payload
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          alpine_version="${DHI_RUNTIME##*:}"
+          channel=""
+          if [[ "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+              channel="-dev"
+          fi
+          {
+              printf 'name=openappsec-binaries-amd64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+              printf 'scope=openappsec-amd64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+          } >> "$GITHUB_OUTPUT"
+      - name: Download the AMD64 OpenAppSec binary payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.payload.outputs.name }}.tar
+          path: ${{ runner.temp }}
+      - name: Extract the AMD64 OpenAppSec binary payload
+        run: |
+          set -Eeuo pipefail
+          payload="$RUNNER_TEMP/openappsec-binaries"
+          archive="$RUNNER_TEMP/${{ steps.payload.outputs.name }}.tar"
+          test -s "$archive"
+          mkdir -p "$payload"
+          tar -C "$payload" -xf "$archive"
+          test -x "$payload/output/nano-service-installers/bin/yq"
       - name: Verify native AMD64 Docker
         run: |
           set -Eeuo pipefail
@@ -182,7 +290,8 @@ jobs:
           DOCKER_PLATFORMS: linux/amd64
           DOCKER_PUSH: '0'
           DOCKER_PROVENANCE: 'false'
-          DOCKER_CACHE_FROM: type=gha,scope=waf-amd64
+          OPENAPPSEC_BINARIES_DIR: ${{ runner.temp }}/openappsec-binaries
+          DOCKER_CACHE_FROM: type=gha,scope=${{ steps.payload.outputs.scope }} type=gha,scope=waf-amd64
           DOCKER_CACHE_TO: type=gha,mode=max,scope=waf-amd64,ignore-error=true
           DOCKER_OUTPUT_FILE: ${{ runner.temp }}/waf-image-amd64.tar
         run: |
@@ -226,24 +335,54 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Expose GitHub Actions runtime for Buildx cache
         uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
-      - name: Build and cache the ARM64 OpenAppSec binary payload
-        env:
-          DOCKER_CACHE_FROM: type=gha,scope=openappsec-arm64
-          DOCKER_CACHE_TO: type=gha,mode=max,scope=openappsec-arm64,ignore-error=true
+      - name: Compute the binary payload label
+        id: payload
         run: |
           set -Eeuo pipefail
-          bash scripts/image/build-openappsec.sh arm64 "$RUNNER_TEMP/openappsec-arm64-binaries"
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          alpine_version="${DHI_RUNTIME##*:}"
+          channel=""
+          if [[ "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+              channel="-dev"
+          fi
+          {
+              printf 'name=openappsec-binaries-arm64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+              printf 'scope=openappsec-arm64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build and cache the ARM64 OpenAppSec binary payload
+        env:
+          DOCKER_CACHE_FROM: type=gha,scope=${{ steps.payload.outputs.scope }}
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=${{ steps.payload.outputs.scope }},ignore-error=true
+        run: |
+          set -Eeuo pipefail
+          bash scripts/image/build-openappsec.sh arm64 "$RUNNER_TEMP/openappsec-binaries"
+      - name: Record the ARM64 payload metadata
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          {
+              printf 'arch=arm64\n'
+              printf 'alpine=%s\n' "${DHI_RUNTIME##*:}"
+              printf 'openappsec=%s\n' "$OPENAPPSEC_SOURCE_REF"
+              printf 'repository=%s\n' "$OPENAPPSEC_SOURCE_REPOSITORY"
+          } > "$RUNNER_TEMP/openappsec-binaries/openappsec-payload.txt"
       - name: Package the ARM64 OpenAppSec binary payload
         run: |
           set -Eeuo pipefail
-          archive="$RUNNER_TEMP/openappsec-arm64-binaries.tar"
-          tar -C "$RUNNER_TEMP/openappsec-arm64-binaries" -cf "$archive" output
+          archive="$RUNNER_TEMP/${{ steps.payload.outputs.name }}.tar"
+          tar -C "$RUNNER_TEMP/openappsec-binaries" -cf "$archive" output openappsec-payload.txt
           test -s "$archive"
       - name: Upload the ARM64 OpenAppSec binary payload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: openappsec-arm64-binaries.tar
-          path: ${{ runner.temp }}/openappsec-arm64-binaries.tar
+          name: ${{ steps.payload.outputs.name }}.tar
+          path: ${{ runner.temp }}/${{ steps.payload.outputs.name }}.tar
           archive: false
           if-no-files-found: error
           retention-days: 7
@@ -258,16 +397,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compute the binary payload label
+        id: payload
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          alpine_version="${DHI_RUNTIME##*:}"
+          channel=""
+          if [[ "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+              channel="-dev"
+          fi
+          {
+              printf 'name=openappsec-binaries-arm64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+              printf 'scope=openappsec-arm64-alpine%s-oa%s%s\n' "$alpine_version" "$OPENAPPSEC_SOURCE_REF" "$channel"
+          } >> "$GITHUB_OUTPUT"
       - name: Download the ARM64 OpenAppSec binary payload
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: openappsec-arm64-binaries.tar
+          name: ${{ steps.payload.outputs.name }}.tar
           path: ${{ runner.temp }}
       - name: Extract the ARM64 OpenAppSec binary payload
         run: |
           set -Eeuo pipefail
-          payload="$RUNNER_TEMP/openappsec-arm64-binaries"
-          archive="$RUNNER_TEMP/openappsec-arm64-binaries.tar"
+          payload="$RUNNER_TEMP/openappsec-binaries"
+          archive="$RUNNER_TEMP/${{ steps.payload.outputs.name }}.tar"
           test -s "$archive"
           mkdir -p "$payload"
           tar -C "$payload" -xf "$archive"
@@ -293,8 +449,8 @@ jobs:
           DOCKER_PLATFORMS: linux/arm64
           DOCKER_PUSH: '0'
           DOCKER_PROVENANCE: 'false'
-          OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/openappsec-arm64-binaries
-          DOCKER_CACHE_FROM: type=gha,scope=openappsec-arm64 type=gha,scope=waf-arm64
+          OPENAPPSEC_BINARIES_DIR: ${{ runner.temp }}/openappsec-binaries
+          DOCKER_CACHE_FROM: type=gha,scope=${{ steps.payload.outputs.scope }} type=gha,scope=waf-arm64
           DOCKER_CACHE_TO: type=gha,mode=max,scope=waf-arm64,ignore-error=true
           DOCKER_OUTPUT_FILE: ${{ runner.temp }}/waf-image-arm64.tar
         run: |

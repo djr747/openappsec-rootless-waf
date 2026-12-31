@@ -106,18 +106,20 @@ sudo -u waf-runtime env HOME=/home/waf-runtime XDG_RUNTIME_DIR="/run/user/$(id -
 ```
 
 Ordinary local builds use `docker build --pull`. The hosted CI and Release workflows
-use separate native Buildx jobs; ARM64 is built only for pull requests and pushes to
-`main`, and each cached job has its own GHA cache scope. The hosted ARM64 jobs build
-and export the OpenAppSec installer payload first, then reuse it as a Buildx named
-context and with separate `type=gha` cache scopes. The Actions handoff uses a tar
-artifact with `archive: false` to preserve executable permissions. For an optional
-local ARM64 payload export, use `scripts/image/build-openappsec.sh` with rootless
-Buildx and the same registry authentication, then set `OPENAPPSEC_ARM64_BINARIES_DIR`
-to the exported directory when calling `scripts/image/build.sh`. The ARM64 source
-fallback requires GitHub network access to clone the pinned repository; a prebuilt
-payload artifact avoids that source clone. Do not replace the
-hosted path with one local multi-platform push: it would require emulation and would
-not validate the native ARM64 build.
+use separate native Buildx jobs, one per architecture, and each cached job has its own
+GHA cache scope. Both architectures build the OpenAppSec installer payload from the
+tagged source first and export it as a prebuilt archive; the image jobs then reuse that
+archive as the `openappsec-source-build` Buildx named context instead of compiling the
+source again. The Actions handoff uses a tar artifact with `archive: false` to preserve
+executable permissions, and each archive carries an `openappsec-payload.txt` metadata
+file recording the architecture, Alpine version, OpenAppSec tag, and source repository.
+For an optional local payload export, use `scripts/image/build-openappsec.sh` with the
+target architecture and rootless Buildx and the same registry authentication, then set
+`OPENAPPSEC_BINARIES_DIR` to the exported directory when calling
+`scripts/image/build.sh`. The source-build fallback requires GitHub network access to
+clone the tagged repository; a prebuilt payload artifact avoids that source clone. Do
+not replace the hosted path with one local multi-platform push: it would require
+emulation and would not validate the native per-architecture build.
 
 For a manual architecture-specific push, use the matching native runner and an
 architecture-specific tag. This example is AMD64; on native ARM64 use

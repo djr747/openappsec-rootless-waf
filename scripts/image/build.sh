@@ -30,7 +30,7 @@ set +a
 : "${GO_BUILD:?GO_BUILD is required in config/image-build.env}"
 args=(--build-arg "GO_BUILD=$GO_BUILD")
 if [[ $target == waf ]]; then
-    for name in OPENAPPSEC_SOURCE_AMD64 OPENAPPSEC_SOURCE_ARM64 OPENAPPSEC_SOURCE_REPOSITORY DHI_BUILD DHI_RUNTIME \
+    for name in OPENAPPSEC_SOURCE_REF OPENAPPSEC_SOURCE_REPOSITORY DHI_BUILD DHI_RUNTIME \
         CROWDSEC_BOUNCER_VERSION CROWDSEC_LUA_VERSION \
         CROWDSEC_BOUNCER_SHA256 CROWDSEC_LUA_SHA256 \
         LUA_RESTY_CORE_VERSION LUA_RESTY_LRUCACHE_VERSION \
@@ -45,8 +45,7 @@ if [[ $target == waf ]]; then
         }
     done
     args+=(
-        --build-arg "OPENAPPSEC_SOURCE_AMD64=$OPENAPPSEC_SOURCE_AMD64"
-        --build-arg "OPENAPPSEC_SOURCE_ARM64=$OPENAPPSEC_SOURCE_ARM64"
+        --build-arg "OPENAPPSEC_SOURCE_REF=$OPENAPPSEC_SOURCE_REF"
         --build-arg "OPENAPPSEC_SOURCE_REPOSITORY=$OPENAPPSEC_SOURCE_REPOSITORY"
         --build-arg "DHI_BUILD=$DHI_BUILD"
         --build-arg "DHI_RUNTIME=$DHI_RUNTIME"
@@ -74,15 +73,15 @@ fi
 attachment_context=()
 openappsec_context=()
 cleanup_context=''
-if [[ $target == waf && -n ${OPENAPPSEC_ARM64_BINARIES_DIR:-} ]]; then
-    if [[ ${DOCKER_BUILDX:-0} != 1 || ${DOCKER_PLATFORMS:-} != linux/arm64 ]]; then
-        printf 'OPENAPPSEC_ARM64_BINARIES_DIR requires a single-platform ARM64 Buildx build\n' >&2
+if [[ $target == waf && -n ${OPENAPPSEC_BINARIES_DIR:-} ]]; then
+    if [[ ${DOCKER_BUILDX:-0} != 1 || ${DOCKER_PLATFORMS:-} == *,* ]]; then
+        printf 'OPENAPPSEC_BINARIES_DIR requires a single-platform Buildx build\n' >&2
         exit 2
     fi
-    binary_root=$OPENAPPSEC_ARM64_BINARIES_DIR
+    binary_root=$OPENAPPSEC_BINARIES_DIR
     installers="$binary_root/output/nano-service-installers"
     [[ -d $installers ]] || {
-        printf 'OpenAppSec ARM64 binary directory is missing %s\n' "$installers" >&2
+        printf 'OpenAppSec binary directory is missing %s\n' "$installers" >&2
         exit 1
     }
     for name in \
@@ -92,15 +91,15 @@ if [[ $target == waf && -n ${OPENAPPSEC_ARM64_BINARIES_DIR:-} ]]; then
         install-cp-nano-service-http-transaction-handler.sh \
         install-cp-nano-service-prometheus.sh; do
         [[ -f $installers/$name ]] || {
-            printf 'OpenAppSec ARM64 binary payload is missing %s\n' "$name" >&2
+            printf 'OpenAppSec binary payload is missing %s\n' "$name" >&2
             exit 1
         }
     done
     [[ -x $installers/bin/yq ]] || {
-        printf 'OpenAppSec ARM64 binary payload is missing executable bin/yq\n' >&2
+        printf 'OpenAppSec binary payload is missing executable bin/yq\n' >&2
         exit 1
     }
-    openappsec_context=(--build-context "openappsec-arm64-source=$binary_root")
+    openappsec_context=(--build-context "openappsec-source-build=$binary_root")
 fi
 if [[ $target == waf ]]; then
     scratch_root=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}

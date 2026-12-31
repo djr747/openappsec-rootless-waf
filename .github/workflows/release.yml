@@ -171,8 +171,8 @@ jobs:
 
   build-and-scan-amd64:
     name: Build, scan, and test the exact AMD64 release image
-    needs: validate-release
-    if: needs.validate-release.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    needs: [validate-release, publish-openappsec-amd64]
+    if: needs.validate-release.result == 'success' && needs.publish-openappsec-amd64.result == 'success' && needs.validate-release.outputs.already-released != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -220,14 +220,29 @@ jobs:
           set -Eeuo pipefail
           test "$(uname -m)" = "x86_64"
           test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+      - name: Download the release AMD64 OpenAppSec binary payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-openappsec-amd64-binaries.tar
+          path: ${{ runner.temp }}
+      - name: Extract the release AMD64 OpenAppSec binary payload
+        run: |
+          set -Eeuo pipefail
+          payload="$RUNNER_TEMP/release-openappsec-amd64-binaries"
+          archive="$RUNNER_TEMP/release-openappsec-amd64-binaries.tar"
+          test -s "$archive"
+          mkdir -p "$payload"
+          tar -C "$payload" -xf "$archive"
+          test -x "$payload/output/nano-service-installers/bin/yq"
       - name: Build and export the exact AMD64 release candidate
         env:
           DOCKER_BUILDX: '1'
           DOCKER_PLATFORMS: linux/amd64
           DOCKER_PUSH: '0'
           DOCKER_PROVENANCE: 'false'
-          DOCKER_CACHE_FROM: type=gha,scope=release-waf-amd64
+          DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-amd64 type=gha,scope=release-waf-amd64
           DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-amd64,ignore-error=true
+          OPENAPPSEC_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-amd64-binaries
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_REF"
@@ -416,7 +431,7 @@ jobs:
           DOCKER_PROVENANCE: 'false'
           DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-arm64 type=gha,scope=release-waf-arm64
           DOCKER_CACHE_TO: type=gha,mode=max,scope=release-waf-arm64,ignore-error=true
-          OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries
+          OPENAPPSEC_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_REF"
@@ -617,6 +632,67 @@ jobs:
           docker tag "$IMAGE" "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER"
           docker push "$REGISTRY_IMAGE:amd64-$VERSION_NUMBER"
 
+  publish-openappsec-amd64:
+    name: Build and cache AMD64 OpenAppSec binaries for release
+    needs: validate-release
+    if: needs.validate-release.result == 'success' && needs.validate-release.outputs.already-released != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-release.outputs.release-ref }}
+          persist-credentials: false
+      - name: Verify native AMD64 Docker
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/amd64"
+      - name: Log in to Docker Hardened Images
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKER_HUB_RO_USER }}
+          password: ${{ secrets.DOCKER_HUB_RO_PAT }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose GitHub Actions runtime for Buildx cache
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and cache the release AMD64 OpenAppSec binary payload
+        env:
+          DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-amd64
+          DOCKER_CACHE_TO: type=gha,mode=max,scope=release-openappsec-amd64,ignore-error=true
+        run: |
+          set -Eeuo pipefail
+          bash scripts/image/build-openappsec.sh amd64 "$RUNNER_TEMP/release-openappsec-amd64-binaries"
+      - name: Record the release AMD64 OpenAppSec payload metadata
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          {
+              printf 'arch=amd64\n'
+              printf 'alpine=%s\n' "${DHI_RUNTIME##*:}"
+              printf 'openappsec=%s\n' "$OPENAPPSEC_SOURCE_REF"
+              printf 'repository=%s\n' "$OPENAPPSEC_SOURCE_REPOSITORY"
+          } > "$RUNNER_TEMP/release-openappsec-amd64-binaries/openappsec-payload.txt"
+      - name: Package the release AMD64 OpenAppSec binary payload
+        run: |
+          set -Eeuo pipefail
+          archive="$RUNNER_TEMP/release-openappsec-amd64-binaries.tar"
+          tar -C "$RUNNER_TEMP/release-openappsec-amd64-binaries" -cf "$archive" output openappsec-payload.txt
+          test -s "$archive"
+      - name: Upload the release AMD64 OpenAppSec binary payload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-openappsec-amd64-binaries.tar
+          path: ${{ runner.temp }}/release-openappsec-amd64-binaries.tar
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
   publish-openappsec-arm64:
     name: Build and cache ARM64 OpenAppSec binaries for release
     needs: validate-release
@@ -650,11 +726,24 @@ jobs:
         run: |
           set -Eeuo pipefail
           bash scripts/image/build-openappsec.sh arm64 "$RUNNER_TEMP/release-openappsec-arm64-binaries"
+      - name: Record the release ARM64 OpenAppSec payload metadata
+        run: |
+          set -Eeuo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          . config/image-build.env
+          set +a
+          {
+              printf 'arch=arm64\n'
+              printf 'alpine=%s\n' "${DHI_RUNTIME##*:}"
+              printf 'openappsec=%s\n' "$OPENAPPSEC_SOURCE_REF"
+              printf 'repository=%s\n' "$OPENAPPSEC_SOURCE_REPOSITORY"
+          } > "$RUNNER_TEMP/release-openappsec-arm64-binaries/openappsec-payload.txt"
       - name: Package the release ARM64 OpenAppSec binary payload
         run: |
           set -Eeuo pipefail
           archive="$RUNNER_TEMP/release-openappsec-arm64-binaries.tar"
-          tar -C "$RUNNER_TEMP/release-openappsec-arm64-binaries" -cf "$archive" output
+          tar -C "$RUNNER_TEMP/release-openappsec-arm64-binaries" -cf "$archive" output openappsec-payload.txt
           test -s "$archive"
       - name: Upload the release ARM64 OpenAppSec binary payload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

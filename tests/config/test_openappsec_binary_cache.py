@@ -10,19 +10,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class OpenAppSecBinaryCacheTests(unittest.TestCase):
-    def test_binary_helper_exports_and_validates_arm64_installers(self):
+    def test_binary_helper_exports_and_validates_installers(self):
         script = ROOT / "scripts/image/build-openappsec.sh"
-        self.assertTrue(script.exists(), "missing ARM64 OpenAppSec binary build helper")
+        self.assertTrue(script.exists(), "missing OpenAppSec binary build helper")
         text = script.read_text(encoding="utf-8")
         dockerfile = (ROOT / "docker/waf/Dockerfile").read_text(encoding="utf-8")
         self.assertIn("docker buildx build", text)
-        self.assertIn("--platform linux/arm64", text)
+        self.assertIn('--platform "linux/$arch"', text)
         self.assertIn("--target openappsec-binaries", text)
         self.assertIn("type=local,dest=", text)
         self.assertIn("install-cp-nano-agent-cache.sh", text)
         self.assertIn("FROM scratch AS openappsec-binaries", dockerfile)
         self.assertIn(
-            "COPY --from=openappsec-arm64-source /output/nano-service-installers/ /output/nano-service-installers/",
+            "COPY --from=openappsec-source-build /output/nano-service-installers/ /output/nano-service-installers/",
             dockerfile,
         )
 
@@ -80,8 +80,7 @@ if output_arg:
                 if argument == "--build-arg"
             ]
             for name in (
-                "OPENAPPSEC_SOURCE_AMD64",
-                "OPENAPPSEC_SOURCE_ARM64",
+                "OPENAPPSEC_SOURCE_REF",
                 "OPENAPPSEC_SOURCE_REPOSITORY",
                 "DHI_BUILD",
                 "GO_BUILD",

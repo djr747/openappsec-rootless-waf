@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1
 ARG GO_BUILD
-ARG OPENAPPSEC_SOURCE_AMD64
-ARG OPENAPPSEC_SOURCE_ARM64
+ARG OPENAPPSEC_SOURCE_REF
 ARG OPENAPPSEC_SOURCE_REPOSITORY
 ARG DHI_BUILD
 ARG DHI_RUNTIME
@@ -13,18 +12,16 @@ ARG CROWDSEC_LUA_VERSION
 ARG NGX_LUA_MODULE_VERSION
 ARG NGX_DEVEL_KIT_VERSION
 
-# The upstream registry publishes the current engine only for AMD64. Keep that
-# verified image for AMD64 and build the matching source for ARM64 instead of
-# mixing an older ARM64 beta engine into the 1.1.38 image.
-FROM --platform=linux/amd64 ${OPENAPPSEC_SOURCE_AMD64} AS openappsec-amd64-source
-
-FROM --platform=$TARGETPLATFORM ${DHI_BUILD} AS openappsec-arm64-source
+# Build the OpenAppSec engine from the upstream source release tag for the
+# target architecture. AMD64 and ARM64 both compile from the same tag, so the
+# engine version cannot mismatch between architectures and no upstream
+# prebuilt image is pulled.
+FROM --platform=$TARGETPLATFORM ${DHI_BUILD} AS openappsec-source-build
 ARG TARGETARCH
-ARG OPENAPPSEC_SOURCE_ARM64
+ARG OPENAPPSEC_SOURCE_REF
 ARG OPENAPPSEC_SOURCE_REPOSITORY
 RUN set -eu; \
     mkdir -p /output/nano-service-installers/bin; \
-    if [ "${TARGETARCH:-}" != "arm64" ]; then exit 0; fi; \
     apk add --no-cache \
         bash build-base cmake coreutils curl-dev git linux-headers ninja pkgconf python3 \
         boost-dev openssl-dev pcre2-dev libxml2-dev gtest-dev hiredis-dev \
@@ -33,7 +30,7 @@ RUN set -eu; \
     test -x /usr/bin/redis-cli; \
     git clone --quiet --filter=blob:none --no-checkout \
         "$OPENAPPSEC_SOURCE_REPOSITORY" /src; \
-    git -C /src switch --quiet --detach "$OPENAPPSEC_SOURCE_ARM64"; \
+    git -C /src switch --quiet --detach "$OPENAPPSEC_SOURCE_REF"; \
     cd /src; \
     cmake -DCMAKE_INSTALL_PREFIX=/build_out -DCMAKE_POLICY_VERSION_MINIMUM=3.5 .; \
     make -j2 install; \
@@ -45,13 +42,12 @@ RUN set -eu; \
     cp /build_out/install*.sh /output/nano-service-installers/; \
     cp /usr/bin/yq /output/nano-service-installers/bin/yq; \
     chmod +x /output/nano-service-installers/*.sh /output/nano-service-installers/bin/yq; \
-    printf 'Built ARM64 OpenAppSec source at %s\n' "$OPENAPPSEC_SOURCE_ARM64"
+    printf 'Built OpenAppSec source %s for %s\n' "$OPENAPPSEC_SOURCE_REF" "$TARGETARCH"
 
 FROM scratch AS openappsec-binaries
-COPY --from=openappsec-arm64-source /output/nano-service-installers/ /output/nano-service-installers/
+COPY --from=openappsec-source-build /output/nano-service-installers/ /output/nano-service-installers/
 
 FROM --platform=$TARGETPLATFORM ${DHI_BUILD} AS openappsec-source
-ARG TARGETARCH
 ARG CROWDSEC_BOUNCER_VERSION
 ARG CROWDSEC_LUA_VERSION
 ARG CROWDSEC_BOUNCER_SHA256
@@ -60,8 +56,7 @@ ARG LUA_RESTY_CORE_VERSION
 ARG LUA_RESTY_LRUCACHE_VERSION
 ARG LUA_RESTY_CORE_SHA256
 ARG LUA_RESTY_LRUCACHE_SHA256
-COPY --from=openappsec-amd64-source /nano-service-installers/ /source/amd64/
-COPY --from=openappsec-arm64-source /output/nano-service-installers/ /source/arm64/
+COPY --from=openappsec-source-build /output/nano-service-installers/ /nano-service-installers/
 COPY scripts/image/install-openappsec.sh /tmp/install-openappsec.sh
 COPY scripts/image/configure-openappsec.py /tmp/configure-openappsec.py
 COPY scripts/image/install-crowdsec.sh /tmp/install-crowdsec.sh
@@ -69,13 +64,7 @@ RUN set -eu; \
     apk add --no-cache \
         bash zlib brotli libstdc++ boost icu-libs curl libunwind libxml2 pcre2 \
         ca-certificates coreutils python3 gdb; \
-    case "${TARGETARCH:-}" in \
-        amd64) selected=/source/amd64 ;; \
-        arm64) selected=/source/arm64 ;; \
-        *) printf 'Unsupported OpenAppSec architecture: %s\n' "${TARGETARCH:-}" >&2; exit 1 ;; \
-    esac; \
-    mkdir -p /nano-service-installers /output; \
-    cp -a "$selected"/. /nano-service-installers/; \
+    mkdir -p /output; \
     /bin/sh /tmp/install-openappsec.sh && \
     python3 /tmp/configure-openappsec.py /output/opt/waf/seed && \
     /bin/sh /tmp/install-crowdsec.sh "$CROWDSEC_BOUNCER_VERSION" "$CROWDSEC_LUA_VERSION" \

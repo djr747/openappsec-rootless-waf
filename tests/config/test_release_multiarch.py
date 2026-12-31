@@ -61,46 +61,61 @@ class ReleaseMultiArchitectureTests(unittest.TestCase):
                 self.assertIn("docker push", publisher)
                 self.assertNotIn("bash scripts/image/build.sh", publisher)
 
-    def test_release_arm64_uses_prebuilt_binary_artifact(self):
-        binary = job_block(self.release, "publish-openappsec-arm64")
-        self.assertTrue(binary, "missing release ARM64 OpenAppSec binary job")
-        self.assertIn("runs-on: ubuntu-26.04-arm", binary)
-        self.assertIn("scripts/image/build-openappsec.sh arm64", binary)
-        self.assertIn("scope=release-openappsec-arm64", binary)
-        self.assertIn("name: release-openappsec-arm64-binaries.tar", binary)
-        self.assertIn("path: ${{ runner.temp }}/release-openappsec-arm64-binaries.tar", binary)
-        self.assertIn("archive: false", binary)
-        self.assertIn("tar -C \"$RUNNER_TEMP/release-openappsec-arm64-binaries\" -cf", binary)
+    def test_release_uses_prebuilt_binary_artifacts(self):
+        for architecture, runner in (
+            ("amd64", "ubuntu-24.04"),
+            ("arm64", "ubuntu-26.04-arm"),
+        ):
+            with self.subTest(architecture=architecture):
+                binaries_dir = "release-openappsec-" + architecture + "-binaries"
+                artifact = binaries_dir + ".tar"
+                binary = job_block(self.release, "publish-openappsec-" + architecture)
+                self.assertTrue(binary, "missing release " + architecture + " OpenAppSec binary job")
+                self.assertIn("runs-on: " + runner, binary)
+                self.assertIn("scripts/image/build-openappsec.sh " + architecture, binary)
+                self.assertIn("scope=release-openappsec-" + architecture, binary)
+                self.assertIn("name: " + artifact, binary)
+                self.assertIn("path: ${{ runner.temp }}/" + artifact, binary)
+                self.assertIn("archive: false", binary)
+                self.assertIn("openappsec-payload.txt", binary)
+                self.assertIn("tar -C \"$RUNNER_TEMP/" + binaries_dir + "\" -cf", binary)
 
-        consumer = job_block(self.release, "build-and-scan-arm64")
-        self.assertIn("publish-openappsec-arm64", consumer)
-        self.assertIn("name: release-openappsec-arm64-binaries.tar", consumer)
-        upload_name = re.search(
-            r"^          name: (release-openappsec-arm64-binaries[.]tar)$", binary, re.MULTILINE
-        )
-        download_name = re.search(
-            r"^          name: (release-openappsec-arm64-binaries[.]tar)$",
-            consumer,
-            re.MULTILINE,
-        )
-        self.assertIsNotNone(upload_name)
-        self.assertIsNotNone(download_name)
-        self.assertEqual(upload_name.group(1), download_name.group(1))
-        self.assertIn(
-            "OPENAPPSEC_ARM64_BINARIES_DIR: ${{ runner.temp }}/release-openappsec-arm64-binaries",
-            consumer,
-        )
-        self.assertIn(
-            "DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-arm64 type=gha,scope=release-waf-arm64",
-            consumer,
-        )
-        self.assertIn("path: ${{ runner.temp }}", consumer)
-        self.assertIn("tar -C \"$payload\" -xf \"$archive\"", consumer)
-        self.assertIn("test -x \"$payload/output/nano-service-installers/bin/yq\"", consumer)
-        self.assertLess(
-            consumer.index("tar -C \"$payload\" -xf"),
-            consumer.index("bash scripts/image/build.sh"),
-        )
+                consumer = job_block(self.release, "build-and-scan-" + architecture)
+                self.assertIn("publish-openappsec-" + architecture, consumer)
+                self.assertIn("name: " + artifact, consumer)
+                upload_name = re.search(
+                    r"^          name: (" + re.escape(artifact) + r")$",
+                    binary,
+                    re.MULTILINE,
+                )
+                download_name = re.search(
+                    r"^          name: (" + re.escape(artifact) + r")$",
+                    consumer,
+                    re.MULTILINE,
+                )
+                self.assertIsNotNone(upload_name)
+                self.assertIsNotNone(download_name)
+                self.assertEqual(upload_name.group(1), download_name.group(1))
+                self.assertIn(
+                    "OPENAPPSEC_BINARIES_DIR: ${{ runner.temp }}/" + binaries_dir,
+                    consumer,
+                )
+                self.assertIn(
+                    "DOCKER_CACHE_FROM: type=gha,scope=release-openappsec-"
+                    + architecture
+                    + " type=gha,scope=release-waf-"
+                    + architecture,
+                    consumer,
+                )
+                self.assertIn("path: ${{ runner.temp }}", consumer)
+                self.assertIn("tar -C \"$payload\" -xf \"$archive\"", consumer)
+                self.assertIn(
+                    "test -x \"$payload/output/nano-service-installers/bin/yq\"", consumer
+                )
+                self.assertLess(
+                    consumer.index("tar -C \"$payload\" -xf"),
+                    consumer.index("bash scripts/image/build.sh"),
+                )
 
     def test_release_merges_arch_images_into_public_tags(self):
         job = job_block(self.release, "publish-and-release")

@@ -71,7 +71,7 @@ class ImageBuildCacheTests(unittest.TestCase):
         self.assertNotIn("--load", command)
         self.assertNotIn("--push", command)
 
-    def test_buildx_forwards_prebuilt_arm64_binary_context(self):
+    def test_buildx_forwards_prebuilt_binary_context(self):
         with tempfile.TemporaryDirectory() as temporary:
             binaries = Path(temporary) / "binaries"
             installers = binaries / "output" / "nano-service-installers"
@@ -92,11 +92,11 @@ class ImageBuildCacheTests(unittest.TestCase):
                 DOCKER_PUSH="0",
                 DOCKER_OUTPUT_FILE="/tmp/waf-arm64.tar",
                 DOCKER_PROVENANCE="false",
-                OPENAPPSEC_ARM64_BINARIES_DIR=str(binaries),
+                OPENAPPSEC_BINARIES_DIR=str(binaries),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(
-                f"openappsec-arm64-source={binaries}",
+                f"openappsec-source-build={binaries}",
                 commands[-1],
             )
 

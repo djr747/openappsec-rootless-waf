@@ -4,8 +4,9 @@ set -Eeuo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 image_config="$repo_root/config/image-build.env"
 
-if [[ $# -ne 2 || $1 != arm64 ]]; then
-    printf 'Usage: %s arm64 <output-directory>\n' "${0##*/}" >&2
+arch=${1:-}
+if [[ $# -ne 2 || ( $arch != amd64 && $arch != arm64 ) ]]; then
+    printf 'Usage: %s <amd64|arm64> <output-directory>\n' "${0##*/}" >&2
     exit 2
 fi
 output=$2
@@ -17,7 +18,7 @@ set -a
 # shellcheck source=/dev/null
 . "$image_config"
 set +a
-for name in OPENAPPSEC_SOURCE_AMD64 OPENAPPSEC_SOURCE_ARM64 OPENAPPSEC_SOURCE_REPOSITORY DHI_BUILD GO_BUILD DHI_RUNTIME; do
+for name in OPENAPPSEC_SOURCE_REF OPENAPPSEC_SOURCE_REPOSITORY DHI_BUILD GO_BUILD DHI_RUNTIME; do
     [[ -n ${!name:-} ]] || {
         printf '%s is required in config/image-build.env\n' "$name" >&2
         exit 1
@@ -27,12 +28,11 @@ done
 mkdir -p "$output"
 build=(
     docker buildx build --pull
-    --platform linux/arm64
+    --platform "linux/$arch"
     --target openappsec-binaries
     --output "type=local,dest=$output"
     --provenance=false
-    --build-arg "OPENAPPSEC_SOURCE_AMD64=$OPENAPPSEC_SOURCE_AMD64"
-    --build-arg "OPENAPPSEC_SOURCE_ARM64=$OPENAPPSEC_SOURCE_ARM64"
+    --build-arg "OPENAPPSEC_SOURCE_REF=$OPENAPPSEC_SOURCE_REF"
     --build-arg "OPENAPPSEC_SOURCE_REPOSITORY=$OPENAPPSEC_SOURCE_REPOSITORY"
     --build-arg "DHI_BUILD=$DHI_BUILD"
     --build-arg "GO_BUILD=$GO_BUILD"
@@ -54,7 +54,7 @@ fi
 
 installers="$output/output/nano-service-installers"
 [[ -d $installers ]] || {
-    printf 'OpenAppSec ARM64 exporter did not produce %s\n' "$installers" >&2
+    printf 'OpenAppSec %s exporter did not produce %s\n' "$arch" "$installers" >&2
     exit 1
 }
 for name in \
@@ -64,12 +64,12 @@ for name in \
     install-cp-nano-service-http-transaction-handler.sh \
     install-cp-nano-service-prometheus.sh; do
     [[ -f $installers/$name ]] || {
-        printf 'OpenAppSec ARM64 exporter is missing %s\n' "$name" >&2
+        printf 'OpenAppSec %s exporter is missing %s\n' "$arch" "$name" >&2
         exit 1
     }
 done
 [[ -x $installers/bin/yq ]] || {
-    printf 'OpenAppSec ARM64 exporter is missing executable bin/yq\n' >&2
+    printf 'OpenAppSec %s exporter is missing executable bin/yq\n' "$arch" >&2
     exit 1
 }
-printf 'Verified ARM64 OpenAppSec binary payload in %s\n' "$installers"
+printf 'Verified %s OpenAppSec binary payload in %s\n' "$arch" "$installers"
