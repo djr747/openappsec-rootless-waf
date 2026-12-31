@@ -7,6 +7,10 @@ name: boot-sim-userns-probe
 
 on:
   workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/boot-sim-userns-probe.yml'
 
 permissions:
   contents: read
