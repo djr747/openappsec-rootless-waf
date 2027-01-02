@@ -1,0 +1,14 @@
+[Unit]
+Description=WAF boot-persistence simulation setup (rootless Docker + compose stack)
+Documentation=file:/opt/waf/waf-compose.service
+After=network.target
+Wants=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/waf-boot-setup.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

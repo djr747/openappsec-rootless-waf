@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 ARG GO_BUILD
-ARG OPENAPPSEC_SOURCE
+ARG OPENAPPSEC_SOURCE_REF
+ARG OPENAPPSEC_SOURCE_REPOSITORY
 ARG DHI_BUILD
 ARG DHI_RUNTIME
 ARG LEGO_VERSION
@@ -11,7 +12,42 @@ ARG CROWDSEC_LUA_VERSION
 ARG NGX_LUA_MODULE_VERSION
 ARG NGX_DEVEL_KIT_VERSION
 
-FROM ${OPENAPPSEC_SOURCE} AS openappsec-source
+# Build the OpenAppSec engine from the upstream source release tag for the
+# target architecture. AMD64 and ARM64 both compile from the same tag, so the
+# engine version cannot mismatch between architectures and no upstream
+# prebuilt image is pulled.
+FROM --platform=$TARGETPLATFORM ${DHI_BUILD} AS openappsec-source-build
+ARG TARGETARCH
+ARG OPENAPPSEC_SOURCE_REF
+ARG OPENAPPSEC_SOURCE_REPOSITORY
+RUN set -eu; \
+    mkdir -p /output/nano-service-installers/bin; \
+    apk add --no-cache \
+        bash build-base cmake coreutils curl-dev git linux-headers ninja pkgconf python3 \
+        boost-dev openssl-dev pcre2-dev libxml2-dev gtest-dev hiredis-dev \
+        libmaxminddb-dev redis-8.12-server redis-8.12-tools yq brotli-dev zlib-dev; \
+    test -x /usr/bin/redis-server; \
+    test -x /usr/bin/redis-cli; \
+    git clone --quiet --filter=blob:none --no-checkout \
+        "$OPENAPPSEC_SOURCE_REPOSITORY" /src; \
+    git -C /src switch --quiet --detach "$OPENAPPSEC_SOURCE_REF"; \
+    cd /src; \
+    cmake -DCMAKE_INSTALL_PREFIX=/build_out -DCMAKE_POLICY_VERSION_MINIMUM=3.5 .; \
+    make -j2 install; \
+    make package; \
+    if ! ls /build_out/install*.sh >/dev/null 2>&1; then \
+        printf 'OpenAppSec package step did not produce install scripts\n' >&2; \
+        exit 1; \
+    fi; \
+    cp /build_out/install*.sh /output/nano-service-installers/; \
+    cp /usr/bin/yq /output/nano-service-installers/bin/yq; \
+    chmod +x /output/nano-service-installers/*.sh /output/nano-service-installers/bin/yq; \
+    printf 'Built OpenAppSec source %s for %s\n' "$OPENAPPSEC_SOURCE_REF" "$TARGETARCH"
+
+FROM scratch AS openappsec-binaries
+COPY --from=openappsec-source-build /output/nano-service-installers/ /output/nano-service-installers/
+
+FROM --platform=$TARGETPLATFORM ${DHI_BUILD} AS openappsec-source
 ARG CROWDSEC_BOUNCER_VERSION
 ARG CROWDSEC_LUA_VERSION
 ARG CROWDSEC_BOUNCER_SHA256
@@ -20,10 +56,16 @@ ARG LUA_RESTY_CORE_VERSION
 ARG LUA_RESTY_LRUCACHE_VERSION
 ARG LUA_RESTY_CORE_SHA256
 ARG LUA_RESTY_LRUCACHE_SHA256
+COPY --from=openappsec-source-build /output/nano-service-installers/ /nano-service-installers/
 COPY scripts/image/install-openappsec.sh /tmp/install-openappsec.sh
 COPY scripts/image/configure-openappsec.py /tmp/configure-openappsec.py
 COPY scripts/image/install-crowdsec.sh /tmp/install-crowdsec.sh
-RUN /bin/sh /tmp/install-openappsec.sh && \
+RUN set -eu; \
+    apk add --no-cache \
+        bash zlib brotli libstdc++ boost icu-libs curl libunwind libxml2 pcre2 \
+        ca-certificates coreutils python3 gdb; \
+    mkdir -p /output; \
+    /bin/sh /tmp/install-openappsec.sh && \
     python3 /tmp/configure-openappsec.py /output/opt/waf/seed && \
     /bin/sh /tmp/install-crowdsec.sh "$CROWDSEC_BOUNCER_VERSION" "$CROWDSEC_LUA_VERSION" \
         "$LUA_RESTY_CORE_VERSION" "$LUA_RESTY_LRUCACHE_VERSION" \

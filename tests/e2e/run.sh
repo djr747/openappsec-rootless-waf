@@ -81,7 +81,6 @@ awk '$0 != "    exceptions: [ci-deny]" { print; next } { removed++ } END { exit 
     "$fixture/local_policy.yaml" >"$work/control.yaml"
 chmod 0644 "$work/ca.pem" "$work/control.yaml"
 
-docker image inspect "$reference" >/dev/null 2>&1 || docker pull "$reference"
 docker image inspect "$WAF_PROBE_IMAGE" >/dev/null 2>&1 || docker pull "$WAF_PROBE_IMAGE"
 docker network create --internal "$network" >/dev/null
 created_network=true
@@ -93,7 +92,7 @@ fog=$(docker run --detach --init --name "$fog_name" --network "$network" --netwo
     --mount "type=bind,src=$work/fog.pem,dst=/fixture/fog.pem,readonly" \
     --mount "type=bind,src=$work/fog.key,dst=/fixture/fog.key,readonly" \
     --mount "type=bind,src=$work/waap.policy,dst=/fixture/waap.policy,readonly" \
-    --entrypoint /usr/bin/python3 "$reference" -u /fixture/fog.py)
+    --entrypoint /usr/bin/python3 "$WAF_PROBE_IMAGE" -u /fixture/fog.py)
 
 if [[ $WAF_TEST_KIND == custom ]]; then
     printf '%s\n' 'ci-openappsec-token' >"$work/agent-token"
@@ -121,11 +120,9 @@ inspection_ready() {
     if [[ $WAF_TEST_KIND == custom ]]; then
         waf_status "$waf" registration 2>/dev/null
     else
-        docker exec "$waf" sh -ec '
-            test -s /etc/cp/conf/waap/waap.policy
-            test -S /dev/shm/check-point/cp-nano-attachment-registration
-            test -S /dev/shm/check-point/cp-nano-http-transaction-handler-1
-        '
+        docker exec "$waf" /usr/bin/test -s /etc/cp/conf/waap/waap.policy &&
+            docker exec "$waf" /usr/bin/test -S /dev/shm/check-point/cp-nano-attachment-registration &&
+            docker exec "$waf" /usr/bin/test -S /dev/shm/check-point/cp-nano-http-transaction-handler-1
     fi
 }
 
@@ -202,12 +199,7 @@ run_case() {
         bash "$fixture/assert-metrics.sh" "$waf" "$network" fog "$variant"
         waf_status "$waf" ipc
     else
-        docker exec "$waf" sh -ec '
-            set -- /dev/shm/__cp_nano_rx_shared_memory_*__
-            test -f "$1"
-            set -- /dev/shm/__cp_nano_tx_shared_memory_*__
-            test -f "$1"
-        '
+        waf_ipc_shared_memory "$waf"
     fi
     docker rm -f "$waf" >/dev/null
     waf=''
